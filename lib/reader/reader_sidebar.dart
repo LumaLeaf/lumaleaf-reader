@@ -493,13 +493,6 @@ class SearchPaneState extends State<SearchPane> {
                 Expanded(
                   child: CallbackShortcuts(
                     bindings: {
-                      const SingleActivator(LogicalKeyboardKey.f3): () =>
-                          next(),
-                      const SingleActivator(
-                        LogicalKeyboardKey.f3,
-                        shift: true,
-                      ): () =>
-                          next(reverse: true),
                       const SingleActivator(
                         LogicalKeyboardKey.enter,
                         shift: true,

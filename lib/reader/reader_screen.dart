@@ -12,6 +12,9 @@ import 'package:lumaleaf_shell/shell.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'appearance.dart';
+import 'commands/command.dart';
+import 'commands/reader_commands.dart';
+import 'commands/shortcut_dialog.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
 import 'reader_controller.dart';
@@ -167,7 +170,8 @@ class ReaderScreen extends StatefulWidget {
 }
 
 class _ReaderScreenState extends State<ReaderScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver
+    implements ReaderCommandHost {
   final _tabs = <ReaderTabState>[];
   int _active = 0;
 
@@ -184,6 +188,10 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool get _panEnabled => _hand || _space;
   bool _sidebarOpen = true;
   int _sidebarTab = 0;
+  late final CommandRegistry _commands;
+  ReaderCommand? _heldCommand;
+  CommandShortcut? _heldShortcut;
+  bool _showingShortcuts = false;
   late bool _zen = widget.initialZen;
   bool get _dark => _appearance.dark;
   InkColors get _colors => _appearance.colors;
@@ -197,6 +205,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     _readerFocus.addListener(_focusChanged);
     _appearance.addListener(_onControllerChanged);
     _sidebarTab = widget.initialTab == 1 ? 1 : 0;
+    _commands = buildReaderCommands(this);
     _ready = _initialize();
   }
 
@@ -625,13 +634,22 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   void _focusChanged() {
-    if (!_readerFocus.hasPrimaryFocus && _space) setState(() => _space = false);
+    if (_readerFocus.hasPrimaryFocus) return;
+    if (_space) setState(() => _space = false);
+    final held = _heldCommand;
+    _heldCommand = null;
+    _heldShortcut = null;
+    held?.release?.call();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _space) {
-      setState(() => _space = false);
+    if (state != AppLifecycleState.resumed) {
+      if (_space) setState(() => _space = false);
+      final held = _heldCommand;
+      _heldCommand = null;
+      _heldShortcut = null;
+      held?.release?.call();
     }
   }
 
@@ -640,112 +658,208 @@ class _ReaderScreenState extends State<ReaderScreen>
     setState(() => _hand = !_hand);
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    final key = event.logicalKey;
-    final keyboard = HardwareKeyboard.instance;
+  EditableTextState? get _focusedEditable {
+    final context = FocusManager.instance.primaryFocus?.context;
+    if (context == null) return null;
+    return context.findAncestorStateOfType<EditableTextState>();
+  }
+
+  bool get _editingText => _focusedEditable != null;
+
+  bool get _composing {
+    final editable = _focusedEditable;
+    if (editable == null) return false;
+    return !editable.widget.controller.value.composing.isCollapsed;
+  }
+
+  CommandAvailability get _availability {
     final tab = _tab;
-    if (key == LogicalKeyboardKey.space && event is KeyUpEvent && _space) {
-      setState(() => _space = false);
-      return KeyEventResult.handled;
+    return CommandAvailability(
+      surface: tab == null ? CommandSurface.home : CommandSurface.reader,
+      hasDocument: tab?.controller.hasDocument ?? false,
+      searching: tab?.searching ?? false,
+      zen: _zen,
+      paper: tab?.paper ?? false,
+      editingText: _editingText,
+      composing: _composing,
+      readerFocused: _readerFocus.hasPrimaryFocus,
+      tabCount: _tabs.length,
+      currentPage: tab?.controller.page ?? 0,
+      pageCount: tab?.controller.pageCount ?? 0,
+    );
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is KeyUpEvent) {
+      final held = _heldCommand;
+      final shortcut = _heldShortcut;
+      if (held != null && shortcut != null && shortcut.matchesRelease(event)) {
+        _heldCommand = null;
+        _heldShortcut = null;
+        held.release?.call();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
     }
-    if (tab != null &&
-        tab.controller.hasDocument &&
-        node.hasPrimaryFocus &&
-        !keyboard.isControlPressed &&
-        !keyboard.isAltPressed &&
-        !keyboard.isMetaPressed) {
-      if (key == LogicalKeyboardKey.space && event is! KeyUpEvent) {
-        if (!_space && event is KeyDownEvent) setState(() => _space = true);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyH && event is KeyDownEvent) {
-        _toggleHand();
-        return KeyEventResult.handled;
-      }
+    // While an IME is composing, keys (including Esc) belong to the text field.
+    if (_composing) return KeyEventResult.ignored;
+    if (event is KeyRepeatEvent) {
+      return _heldCommand == null
+          ? KeyEventResult.ignored
+          : KeyEventResult.handled;
     }
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    if (tab != null && keyboard.isControlPressed) {
-      if (key == LogicalKeyboardKey.tab) {
-        _select((_active + (keyboard.isShiftPressed ? -1 : 1)) % _tabs.length);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.digit0 ||
-          key == LogicalKeyboardKey.numpad0) {
-        _setZoom(100);
-        return KeyEventResult.handled;
-      }
-      if ([
-        LogicalKeyboardKey.equal,
-        LogicalKeyboardKey.numpadAdd,
-      ].contains(key)) {
-        _stepZoom(true);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.minus ||
-          key == LogicalKeyboardKey.numpadSubtract) {
-        _stepZoom(false);
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.keyG) {
-        _promptJumpToPage();
-        return KeyEventResult.handled;
-      }
-    }
-    if (tab != null && key == LogicalKeyboardKey.f3) {
-      if (tab.searching) {
-        _find.currentState?.next(reverse: keyboard.isShiftPressed);
-      } else {
-        _search();
-      }
+    final match = _commands.matchShortcut(event, _availability);
+    if (match == null) return KeyEventResult.ignored;
+    if (match.shortcut.hold) {
+      if (_heldCommand != null) return KeyEventResult.handled;
+      _heldCommand = match.command;
+      _heldShortcut = match.shortcut;
+      match.command.execute();
       return KeyEventResult.handled;
     }
-    if (tab != null && !tab.searching && tab.controller.hasDocument) {
-      final target = switch (key) {
-        LogicalKeyboardKey.pageUp => tab.controller.page - 1,
-        LogicalKeyboardKey.pageDown => tab.controller.page + 1,
-        LogicalKeyboardKey.home => 0,
-        LogicalKeyboardKey.end => tab.controller.pageCount - 1,
-        _ => null,
-      };
-      if (target != null) {
-        _jumpTo(target);
-        return KeyEventResult.handled;
-      }
-    }
-    if (key == LogicalKeyboardKey.escape && _tab?.searching == true) {
-      _dismissSearch();
-      return KeyEventResult.handled;
-    }
-    if (HardwareKeyboard.instance.isControlPressed &&
-        key == LogicalKeyboardKey.keyW &&
-        _tab != null) {
-      _closeTab(_active);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.f11 && _tab != null) {
-      setState(() => _zen = !_zen);
-      return KeyEventResult.handled;
-    }
-    if (key == LogicalKeyboardKey.escape && _zen) {
-      setState(() => _zen = false);
-      return KeyEventResult.handled;
-    }
-    if ((key == LogicalKeyboardKey.keyF || key == LogicalKeyboardKey.keyK) &&
-        HardwareKeyboard.instance.isControlPressed) {
+    match.command.execute();
+    return KeyEventResult.handled;
+  }
+
+  @override
+  void openDocumentDialog() => unawaited(_openDialog());
+
+  @override
+  void focusFind() => _search();
+
+  @override
+  void findNext({bool reverse = false}) {
+    final tab = _tab;
+    if (tab == null) return;
+    if (tab.searching) {
+      _find.currentState?.next(reverse: reverse);
+    } else {
       _search();
-      return KeyEventResult.handled;
     }
-    if (key == LogicalKeyboardKey.keyB &&
-        HardwareKeyboard.instance.isControlPressed) {
+  }
+
+  @override
+  void promptPageJump() => unawaited(_promptJumpToPage());
+
+  @override
+  void zoomStep(bool increase) => _stepZoom(increase);
+
+  @override
+  void setZoomPercent(int percent) => _setZoom(percent);
+
+  @override
+  void goToPreviousPage() {
+    final tab = _tab;
+    if (tab == null) return;
+    _jumpTo(tab.controller.page - 1);
+  }
+
+  @override
+  void goToNextPage() {
+    final tab = _tab;
+    if (tab == null) return;
+    _jumpTo(tab.controller.page + 1);
+  }
+
+  @override
+  void goToFirstPage() => _jumpTo(0);
+
+  @override
+  void goToLastPage() {
+    final tab = _tab;
+    if (tab == null) return;
+    _jumpTo(tab.controller.pageCount - 1);
+  }
+
+  @override
+  void toggleHandTool() => _toggleHand();
+
+  @override
+  void beginTemporaryHand() {
+    if (!_space) setState(() => _space = true);
+  }
+
+  @override
+  void endTemporaryHand() {
+    if (_space) setState(() => _space = false);
+  }
+
+  @override
+  void toggleSidebarVisibility() =>
       setState(() => _sidebarOpen = !_sidebarOpen);
-      return KeyEventResult.handled;
+
+  @override
+  void rotateDocument() {
+    final tab = _tab;
+    if (tab == null) return;
+    setState(() => tab.rotation = (tab.rotation + 90) % 360);
+  }
+
+  @override
+  void toggleSinglePage() {
+    final tab = _tab;
+    if (tab == null) return;
+    setState(() => tab.singlePage = !tab.singlePage);
+  }
+
+  @override
+  void toggleDarkMode() => _appearance.toggleDark();
+
+  @override
+  void toggleZenMode() {
+    if (_tab == null) return;
+    setState(() => _zen = !_zen);
+  }
+
+  @override
+  void enterPaperView() {
+    final tab = _tab;
+    if (tab == null) return;
+    setState(() {
+      tab.paperZoom = null;
+      tab.paper = true;
+    });
+  }
+
+  @override
+  void closeActiveTab() {
+    if (_tab == null) return;
+    _closeTab(_active);
+  }
+
+  @override
+  void switchTab(int delta) {
+    if (_tabs.isEmpty) return;
+    _select((_active + delta) % _tabs.length);
+  }
+
+  @override
+  void dismissOverlay() {
+    if (_tab?.searching == true) {
+      _dismissSearch();
+    } else if (_zen) {
+      setState(() => _zen = false);
     }
-    if (key == LogicalKeyboardKey.keyO &&
-        HardwareKeyboard.instance.isControlPressed) {
-      _openDialog();
-      return KeyEventResult.handled;
+  }
+
+  @override
+  void openShortcutReference() => unawaited(_openShortcutReference());
+
+  Future<void> _openShortcutReference() async {
+    if (_showingShortcuts) return;
+    _showingShortcuts = true;
+    try {
+      await showShortcutReference(
+        context,
+        registry: _commands,
+        state: _availability,
+        colors: _colors,
+        motion: _appearance.motion,
+      );
+    } finally {
+      _showingShortcuts = false;
     }
-    return KeyEventResult.ignored;
   }
 
   @override
@@ -1057,6 +1171,86 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  Widget _moreMenu() {
+    final c = _colors;
+    final state = _availability;
+    final items = <PopupMenuEntry<String>>[];
+    CommandGroup? group;
+    for (final command in _commands.visibleCommands(state)) {
+      if (command.group != group) {
+        if (group != null) items.add(const PopupMenuDivider(height: 4));
+        group = command.group;
+        items.add(
+          PopupMenuItem<String>(
+            enabled: false,
+            height: 24,
+            child: Text(
+              command.group.label,
+              style: T.ui11.copyWith(
+                color: c.textSecondary,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        );
+      }
+      final enabled = command.enabled(state);
+      final reason = command.reason(state);
+      final shortcut = command.shortcutLabel;
+      items.add(
+        PopupMenuItem<String>(
+          value: command.id,
+          enabled: enabled,
+          height: reason == null ? 36 : 52,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      command.title,
+                      style: T.ui12.copyWith(
+                        color: enabled ? c.text : c.textSecondary,
+                      ),
+                    ),
+                    if (reason != null)
+                      Text(
+                        reason,
+                        style: T.ui11.copyWith(color: c.textSecondary),
+                      ),
+                  ],
+                ),
+              ),
+              if (shortcut.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(left: 14),
+                  child: Text(
+                    shortcut,
+                    style: T.ui11.copyWith(color: c.textSecondary),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    return PopupMenuButton<String>(
+      tooltip: '更多',
+      padding: EdgeInsets.zero,
+      icon: Icon(Icons.more_horiz, size: 18, color: c.textSecondary),
+      color: c.surface,
+      onSelected: (id) {
+        final command = _commands.byId(id);
+        if (command != null && command.enabled(_availability)) {
+          command.execute();
+        }
+      },
+      itemBuilder: (_) => items,
+    );
+  }
+
   Widget _buildChrome(BuildContext context) {
     final tab = _tab;
     final info = tab?.controller.info;
@@ -1123,83 +1317,7 @@ class _ReaderScreenState extends State<ReaderScreen>
           },
           onSearch: _search,
           onPageTap: () => _promptJumpToPage(),
-          more: PopupMenuButton<String>(
-            tooltip: '更多',
-            padding: EdgeInsets.zero,
-            icon: Icon(
-              Icons.more_horiz,
-              size: 18,
-              color: _colors.textSecondary,
-            ),
-            color: _colors.surface,
-            onSelected: (value) {
-              if (value == 'dark') _appearance.toggleDark();
-              if (value == 'rotate' && tab != null) {
-                setState(() => tab.rotation = (tab.rotation + 90) % 360);
-              }
-              if (value == 'layout' && tab != null) {
-                setState(() => tab.singlePage = !tab.singlePage);
-              }
-              if (value == 'zen') setState(() => _zen = true);
-              if (value == 'open') _openDialog();
-              if (value == 'paper' && tab != null) {
-                setState(() {
-                  tab.paperZoom = null;
-                  tab.paper = true;
-                });
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'rotate',
-                height: 34,
-                child: Text(
-                  '顺时针旋转',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'layout',
-                height: 34,
-                child: Text(
-                  tab?.singlePage == true ? '连续阅读' : '单页阅读',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'dark',
-                height: 34,
-                child: Text(
-                  _dark ? '浅色模式' : '深色模式',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'zen',
-                height: 34,
-                child: Text(
-                  '专注模式 (F11)',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'paper',
-                height: 34,
-                child: Text(
-                  '纸张视图',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-              PopupMenuItem(
-                value: 'open',
-                height: 34,
-                child: Text(
-                  '打开文件… (Ctrl+O)',
-                  style: T.ui12.copyWith(color: _colors.text),
-                ),
-              ),
-            ],
-          ),
+          more: _moreMenu(),
         ),
         Expanded(
           child: Row(

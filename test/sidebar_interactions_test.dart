@@ -57,7 +57,9 @@ void main() {
       await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
       await t.pump();
       expect(pages, [0, 2]);
-      await t.sendKeyEvent(LogicalKeyboardKey.f3);
+      // Forward wrapping is still the same pane action; F3 is dispatched by
+      // the shared command table from the reader screen.
+      t.state<SearchPaneState>(find.byType(SearchPane)).next();
       await t.pump();
       expect(pages, [0, 2, 0]);
       await t.enterText(find.byType(TextField), 'missing');
