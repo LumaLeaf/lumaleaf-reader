@@ -1,0 +1,38 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Verify pinned native library
+        shell: pwsh
+        run: ./tools/fetch_native.ps1
+
+      - uses: ./.github/actions/flutter-windows
+
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - run: flutter test --no-pub test/update_service_test.dart test/update_dialog_test.dart test/appearance_test.dart
+      - run: flutter build windows --release --dart-define=LUMALEAF_PREVIEW=true
+      - name: Check Windows packaging
+        shell: pwsh
+        run: |
+          $version = (Get-Content build/windows/x64/runner/Release/data/reader-version.txt -Raw).Trim()
+          ./tools/package_release.ps1 -Version "v$version"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lumaleaf-reader-win-x64
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error

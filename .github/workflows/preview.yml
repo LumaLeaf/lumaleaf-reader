@@ -1,0 +1,187 @@
+name: Windows previews and release drafts
+on:
+  schedule:
+    - cron: '47 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      draft_version:
+        description: Optional X.Y.Z for a release draft on main. Leave empty for a preview.
+        type: string
+      english:
+        description: Public release summary in English (draft only)
+        type: string
+      chinese:
+        description: Public release summary in Simplified Chinese (draft only)
+        type: string
+      rebuild:
+        description: Build a preview even if the native tag is unchanged
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: native-reader-preview
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.check.outputs.build }}
+      changed: ${{ steps.check.outputs.changed }}
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+      dll: ${{ steps.check.outputs.dll }}
+      stable: ${{ steps.check.outputs.stable }}
+      archive: ${{ steps.check.outputs.archive }}
+      baseline: ${{ steps.check.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest discover -s tools -p test_preview.py
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild || inputs.draft_version != '' }}
+        run: python3 tools/preview.py
+      - name: Check the requested release against the tested source
+        if: inputs.draft_version != ''
+        env:
+          VERSION: ${{ inputs.draft_version }}
+          EN: ${{ inputs.english }}
+          ZH: ${{ inputs.chinese }}
+          CHANGED: ${{ steps.check.outputs.changed }}
+          PLANNED: ${{ steps.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$CHANGED" = false
+          test "$VERSION" = "$PLANNED"
+          grep -Fxq "version: $VERSION" pubspec.yaml
+          grep -q '[A-Za-z]' <<< "$EN"
+          python3 -c 'import os, re, sys; sys.exit(not re.search("[一-鿿]", os.environ["ZH"]))'
+
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 35
+    env:
+      NATIVE_TAG: ${{ needs.plan.outputs.tag }}
+      NATIVE_HASH: ${{ needs.plan.outputs.dll }}
+      PREVIEW: ${{ needs.plan.outputs.version }}
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Stage verified bindings, DLL and synthetic scan
+        run: |
+          ./tools/use_native.ps1 -Version $env:NATIVE_TAG
+          ./tools/fetch_native.ps1 -Version $env:NATIVE_TAG -Sha256 $env:NATIVE_HASH
+          python tools/make_mixed_pdf.py --scan "$env:RUNNER_TEMP/scan.pdf"
+          "QUIREWISE_DLL=$((Resolve-Path 'third_party/quirewise/quirewise.dll').Path)" >> $env:GITHUB_ENV
+          "LUMALEAF_TEST_PDF=$env:RUNNER_TEMP/scan.pdf" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/flutter-windows
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos
+      - name: Run full suite including native rendering
+        run: |
+          flutter test --no-pub -r expanded | Tee-Object -FilePath "$env:RUNNER_TEMP/tests.log"
+          if ($LASTEXITCODE) { throw 'Reader tests failed.' }
+          $log = Get-Content "$env:RUNNER_TEMP/tests.log" -Raw
+          if ($log -notmatch 'Scanned PDF verified: 24 pages' -or $log -notmatch 'Rendered 24 scan pages' -or $log -match '\+\d+ ~\d+') {
+            throw 'Some reader tests did not run.'
+          }
+      - run: flutter build windows --release --no-pub --build-name=$env:PREVIEW --dart-define=LUMALEAF_PREVIEW=${{ inputs.draft_version == '' }}
+      - name: Package Windows build
+        run: |
+          if ((Get-FileHash $env:QUIREWISE_DLL).Hash -ne $env:NATIVE_HASH) { throw 'DLL changed during build.' }
+          ./tools/package_release.ps1 -Version "v$env:PREVIEW"
+      - name: Test install, upgrade, repair, downgrade rejection and uninstall
+        env:
+          STABLE: ${{ needs.plan.outputs.stable }}
+          ARCHIVE: ${{ needs.plan.outputs.archive }}
+          BASELINE: ${{ needs.plan.outputs.baseline }}
+        run: |
+          $url = "https://github.com/LumaLeaf/lumaleaf-reader/releases/download/$env:STABLE/$env:ARCHIVE"
+          Invoke-WebRequest $url -OutFile build/old.zip
+          if ((Get-FileHash build/old.zip).Hash -ne $env:BASELINE) { throw 'Baseline checksum mismatch.' }
+          Expand-Archive build/old.zip build/old
+          $old = @(Get-ChildItem build/old -Recurse -File -Filter lumaleaf_reader.exe)
+          if ($old.Count -ne 1) { throw 'Unexpected stable ZIP layout.' }
+          ./windows/installer/test.ps1 -OldSourceDir $old[0].DirectoryName -NewSourceDir build/windows/x64/runner/Release
+          "Windows build v$env:PREVIEW with $env:NATIVE_TAG passed upgrade from $env:STABLE. No reader release published." >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v6
+        with:
+          name: lumaleaf-${{ inputs.draft_version && 'candidate' || 'preview' }}-v${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.tag }}-win-x64
+          path: build/distribution/
+          if-no-files-found: error
+          retention-days: 30
+
+  sync:
+    needs: [plan, windows]
+    if: needs.plan.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Pin only the two tested dependency files
+        shell: pwsh
+        env:
+          NATIVE_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          $remote = git ls-remote origin refs/heads/main
+          if (($remote -split '\s+')[0] -ne $env:GITHUB_SHA) { throw 'main changed during validation. Re-run on current main.' }
+          ./tools/use_native.ps1 -Version $env:NATIVE_TAG
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- native-version.txt pubspec.yaml
+          git commit -m "build(reader): adopt tested $env:NATIVE_TAG"
+          git push origin HEAD:main
+
+  draft:
+    needs: [plan, windows]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.draft_version != '' && needs.plan.outputs.changed == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: lumaleaf-candidate-v${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.tag }}-win-x64
+          path: dist
+      - name: Prepare a draft for manual publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EN: ${{ inputs.english }}
+          ZH: ${{ inputs.chinese }}
+          TAG: v${{ needs.plan.outputs.version }}
+          STABLE: ${{ needs.plan.outputs.stable }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$repo/releases/latest" --jq .tag_name)" = "$STABLE"
+          test "$(gh api "repos/$repo/git/matching-refs/tags/$TAG" --jq 'length')" = 0
+          base="lumaleaf-reader-$TAG-win-x64"
+          cd dist
+          test "$(jq -r .version latest.json)" = "$TAG"
+          test "$(sha256sum "$base.zip" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
+          test "$(sha256sum "$base-setup.exe" | cut -d' ' -f1)" = "$(jq -r .installer.sha256 latest.json)"
+          {
+            printf '%s\n\n' "$EN"
+            echo 'Windows x64 · Close Reader and run the setup EXE, or extract the entire portable ZIP into a new folder. The binaries are unsigned.'
+            printf '\n### 简体中文\n\n%s\n\n' "$ZH"
+            echo 'Windows x64 · 关闭阅读器后运行安装程序，或将便携 ZIP 完整解压到新目录。程序尚未签名。'
+            printf '\n### SHA-256\n\n```text\n'
+            sha256sum "$base.zip" "$base-setup.exe"
+            echo '```'
+          } > ../notes.md
+          gh release create "$TAG" -R "$repo" --draft --target "$GITHUB_SHA" --title "LumaLeaf Reader $TAG" --notes-file ../notes.md "$base.zip" "$base-setup.exe" latest.json

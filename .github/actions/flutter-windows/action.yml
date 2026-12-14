@@ -1,0 +1,26 @@
+name: Install pinned Flutter for Windows
+description: Read the repository's plain-text Flutter version and verify the installed SDK.
+runs:
+  using: composite
+  steps:
+    - id: sdk
+      shell: pwsh
+      run: |
+        $version = (Get-Content flutter-version.txt -Raw).Trim()
+        if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Expected a pinned Flutter SDK.' }
+        "version=$version" >> $env:GITHUB_OUTPUT
+        choco install unzip -y --no-progress
+    - uses: subosito/flutter-action@v2
+      with:
+        flutter-version: ${{ steps.sdk.outputs.version }}
+        channel: stable
+        cache: true
+    - shell: pwsh
+      run: |
+        # First launch also prints tool bootstrap and pub progress to stdout.
+        $expected = (Get-Content flutter-version.txt -Raw).Trim()
+        $lines = flutter --version | Tee-Object -Variable report
+        $lines | Write-Host
+        if ($LASTEXITCODE -or -not ($report -match "^Flutter $([regex]::Escape($expected))\s")) {
+          throw "Expected Flutter $expected"
+        }
