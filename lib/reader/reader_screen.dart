@@ -17,6 +17,7 @@ import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
+import 'properties/document_properties_dialog.dart';
 import 'reader_controller.dart';
 import 'reader_input.dart';
 import 'recents.dart';
@@ -192,6 +193,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   ReaderCommand? _heldCommand;
   CommandShortcut? _heldShortcut;
   bool _showingShortcuts = false;
+  bool _showingProperties = false;
   late bool _zen = widget.initialZen;
   bool get _dark => _appearance.dark;
   InkColors get _colors => _appearance.colors;
@@ -724,6 +726,35 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void openDocumentDialog() => unawaited(_openDialog());
+
+  @override
+  void openDocumentProperties() => unawaited(_openDocumentProperties());
+
+  Future<void> _openDocumentProperties() async {
+    if (_showingProperties) return;
+    final tab = _tab;
+    if (tab == null || !tab.controller.hasDocument) return;
+    final info = tab.controller.info;
+    if (info == null) return;
+    _showingProperties = true;
+    try {
+      final pageIndex = tab.controller.page;
+      final page =
+          tab.controller.cachedPageInfo(pageIndex) ??
+          (pageIndex == 0 ? tab.controller.firstPage : null);
+      await showDocumentProperties(
+        context,
+        document: info,
+        page: page,
+        pageIndex: pageIndex,
+        pageLoader: (index) => tab.controller.pageInfo(index),
+        colors: _colors,
+        motion: _appearance.motion,
+      );
+    } finally {
+      _showingProperties = false;
+    }
+  }
 
   @override
   void focusFind() => _search();

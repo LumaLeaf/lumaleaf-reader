@@ -7,6 +7,7 @@ import 'command.dart';
 /// without pumping the whole reader.
 abstract interface class ReaderCommandHost {
   void openDocumentDialog();
+  void openDocumentProperties();
   void focusFind();
   void findNext({bool reverse = false});
   void promptPageJump();
@@ -55,6 +56,19 @@ CommandRegistry buildReaderCommands(ReaderCommandHost host) {
       enabled: (_) => true,
       allowWhileEditing: true,
       execute: host.openDocumentDialog,
+    ),
+    ReaderCommand(
+      id: 'properties',
+      group: CommandGroup.file,
+      title: '文档属性',
+      englishTitle: 'Document properties',
+      aliases: const ['properties', 'metadata', '属性', '信息', '详情'],
+      scopes: _readerOnly,
+      shortcuts: [ctrl(LogicalKeyboardKey.keyD)],
+      visible: _readerDocument,
+      enabled: (_) => true,
+      allowWhileEditing: true,
+      execute: host.openDocumentProperties,
     ),
     ReaderCommand(
       id: 'find',

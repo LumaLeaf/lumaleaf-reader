@@ -205,4 +205,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ShortcutReferenceDialog), findsNothing);
   });
+
+  testWidgets('Ctrl+D opens document properties from the same table', (
+    tester,
+  ) async {
+    await openDocument(tester);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyD);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('文档属性'), findsOneWidget);
+    expect(find.text('总页数'), findsOneWidget);
+    expect(find.text('当前页尺寸'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('文档属性'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyH);
+    await tester.pump();
+    expect(
+      tester.widget<ReaderToolBar>(find.byType(ReaderToolBar)).handActive,
+      isTrue,
+    );
+  });
 }

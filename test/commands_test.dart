@@ -13,6 +13,9 @@ class _FakeHost implements ReaderCommandHost {
   void openDocumentDialog() => calls.add('open');
 
   @override
+  void openDocumentProperties() => calls.add('properties');
+
+  @override
   void focusFind() => calls.add('find');
 
   @override
@@ -172,7 +175,8 @@ void main() {
     expect(ids('打印'), isEmpty);
     expect(ids('print'), isEmpty);
     expect(ids('重载'), isEmpty);
-    expect(ids('文档属性'), isEmpty);
+    expect(ids('文档属性'), contains('properties'));
+    expect(ids('properties'), contains('properties'));
   });
 
   test('a command can be looked up by id for menu dispatch', () {
