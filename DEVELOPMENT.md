@@ -23,4 +23,8 @@ flutter build windows --release --dart-define=LUMALEAF_PREVIEW=true
 
 The [Windows workflow](.github/workflows/preview.yml) tests the reader with a generated scan and exercises install, upgrade, repair, downgrade rejection and removal. Scheduled builds only produce previews and can update the tested native pin.
 
-For a release draft, set the next `X.Y.Z` in `pubspec.yaml`, then run the workflow on `main` with `draft_version` set to the same version and both release summaries filled in. The native pin must be current. Review the ZIP, installer, manifest, checksums and both languages in GitHub Releases before manually publishing. A tag push alone cannot publish Reader.
+Automation accepts only stable `0.2.x` versions of Reader and LumaLeaf Native. The [version checks](tools/preview.py) validate the local version, published Reader release, pinned native library and incoming native release independently. A series change requires an explicit policy update.
+
+For a release draft, set the next `0.2.x` version in `pubspec.yaml`, then run the workflow on `main` with `draft_version` set to the same version and both release summaries filled in. The native pin must be current. Review the ZIP, installer, manifest, checksums and both languages in GitHub Releases before manually publishing. A tag push alone cannot publish Reader.
+
+After publication, verify both downloads through `latest.json` and update the installer and ZIP links in both languages on the Reader and organization homepages.

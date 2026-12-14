@@ -8,16 +8,18 @@ import re
 import subprocess
 
 
-def version(tag, prefix):
-    if not re.fullmatch(re.escape(prefix) + r"(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}", tag):
-        raise ValueError(f"Invalid stable version: {tag}")
-    return tuple(map(int, tag[len(prefix):].split(".")))
+def patch_number(tag, prefix):
+    # Validate each source independently, even when both refs have moved together.
+    match = re.fullmatch(re.escape(prefix) + r"0\.2\.(0|[1-9][0-9]*)", tag)
+    if not match:
+        raise ValueError(f"Automation requires a stable 0.2.x release, got {tag}")
+    return int(match[1])
 
 
 def select(pin, candidate):
-    old = version(pin, "native-v")
-    new = version(candidate, "native-v")
-    if new < old or new[:2] != old[:2]:
+    old = patch_number(pin, "native-v")
+    new = patch_number(candidate, "native-v")
+    if new < old:
         raise ValueError(f"Manual review required: {pin} -> {candidate}")
     return new > old
 
@@ -49,9 +51,8 @@ def verify_native(release, raw):
 
 
 def preview_version(local, stable):
-    major, minor, patch = version(stable, "v")
-    number = max(version(local, ""), (major, minor, patch + 1))
-    return ".".join(map(str, number))
+    patch = max(patch_number(local, ""), patch_number(stable, "v") + 1)
+    return f"0.2.{patch}"
 
 
 def main():

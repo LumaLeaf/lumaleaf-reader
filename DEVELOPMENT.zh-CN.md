@@ -23,4 +23,8 @@ flutter build windows --release --dart-define=LUMALEAF_PREVIEW=true
 
 [Windows 工作流](.github/workflows/preview.yml) 使用合成扫描件测试阅读器，验证安装、升级、修复、拒绝降级和卸载。定时构建只生成预览包，可同步已验证的原生依赖。
 
-准备发行草稿时，在 `pubspec.yaml` 中写入下一版本 `X.Y.Z`，从 `main` 手动运行工作流，填写相同的 `draft_version` 和中英文更新摘要。原生依赖必须已同步。在 GitHub Releases 复核 ZIP、安装包、更新清单、校验值和双语说明后，手动发布。单独推送标签不会发布阅读器。
+自动化流程仅接受阅读器和 LumaLeaf Native 的 `0.2.x` 稳定版本。[版本检查脚本](tools/preview.py)分别校验阅读器本地版本、已发布版本、锁定的原生库和待接入的原生库。切换版本系列需要单独更新规则。
+
+准备发行草稿时，在 `pubspec.yaml` 中写入下一版本 `0.2.x`，从 `main` 手动运行工作流，填写相同的 `draft_version` 和中英文更新摘要。原生依赖必须已同步。在 GitHub Releases 复核 ZIP、安装包、更新清单、校验值和双语说明后，手动发布。单独推送标签不会发布阅读器。
+
+发布后，通过 `latest.json` 验证两种下载，并同步更新阅读器与组织首页中英文版本的安装包和 ZIP 链接。

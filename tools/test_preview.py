@@ -17,6 +17,19 @@ class PreviewTests(unittest.TestCase):
     def test_preview_is_newer_than_baseline(self):
         self.assertEqual(preview_version("0.2.3", "v0.2.0"), "0.2.3")
         self.assertEqual(preview_version("0.2.3", "v0.2.3"), "0.2.4")
+        self.assertEqual(preview_version("0.2.9", "v0.2.99"), "0.2.100")
+
+    def test_native_pin_cannot_move_the_allowed_series(self):
+        for series in ["0.1", "0.3", "0.20", "1.2"]:
+            with self.subTest(series=series), self.assertRaises(ValueError):
+                select(f"native-v{series}.1", f"native-v{series}.2")
+
+    def test_reader_source_and_release_must_both_be_stable_02(self):
+        for value in ["0.1.9", "0.3.0", "1.0.0", "0.20.1", "0.2.01", "0.2.4-rc.1"]:
+            for local, stable in [(value, "v0.2.3"), ("0.2.3", "v" + value),
+                                  (value, "v" + value)]:
+                with self.subTest(local=local, stable=stable), self.assertRaises(ValueError):
+                    preview_version(local, stable)
 
     def test_checksums_and_both_platform_assets_are_required(self):
         files = {"quirewise.dll": b"windows", "libquirewise.so": b"linux"}
