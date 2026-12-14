@@ -1,0 +1,43 @@
+name: lumaleaf_reader
+description: LumaLeaf Reader for Windows
+publish_to: none
+version: 0.2.0
+
+environment:
+  sdk: ^3.11.0
+  flutter: ">=3.41.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  lumaleaf_design:
+    git:
+      url: https://github.com/LumaLeaf/lumaleaf-design.git
+      ref: main
+  lumaleaf_shell:
+    git:
+      url: https://github.com/LumaLeaf/lumaleaf-ui.git
+      ref: main
+      path: packages/shell
+  engine_mock:
+    git:
+      url: https://github.com/LumaLeaf/lumaleaf-engine.git
+      ref: main
+      path: packages/engine_mock
+  engine_quirewise:
+    git:
+      url: https://github.com/LumaLeaf/lumaleaf-engine.git
+      ref: main
+      path: packages/engine_quirewise
+  ffi: ^2.1.0
+  file_selector: ^1.0.3
+  window_manager: ^0.4.3
+  desktop_drop: ^0.5.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
