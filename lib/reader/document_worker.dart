@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:isolate';
 
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 
 enum _Operation { open, geometry, outline, text, render, documentBytes }
 

@@ -1,7 +1,7 @@
 import hashlib
 import unittest
 
-from preview import preview_version, select, verify_native
+from preview import latest_native, preview_version, select, verify_native
 
 
 class PreviewTests(unittest.TestCase):
@@ -46,3 +46,18 @@ class PreviewTests(unittest.TestCase):
         release["assets"][1]["digest"] = "sha256:" + "0" * 64
         with self.assertRaises(ValueError):
             verify_native(release, sums)
+
+
+class NativeChannel(unittest.TestCase):
+    def test_shared_release_feed(self):
+        def entry(tag, date, draft=False, prerelease=False):
+            return dict(tag_name=tag, published_at=date, draft=draft, prerelease=prerelease)
+        items = [entry('v0.63.0', '4'), entry('native-v0.2.6', '3', draft=True),
+                 entry('native-v0.2.7', '5', prerelease=True), entry('native-v0.2.5', '2'),
+                 entry('native-v0.2.4', '1')]
+        self.assertEqual(latest_native(items)['tag_name'], 'native-v0.2.5')
+        with self.assertRaises(ValueError):
+            latest_native(items[:3])
+        items.append(entry('native-v0.3.0', '6'))
+        with self.assertRaises(ValueError):
+            select('native-v0.2.5', latest_native(items)['tag_name'])

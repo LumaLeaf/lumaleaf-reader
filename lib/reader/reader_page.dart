@@ -3,7 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 
 import 'reader_controller.dart';

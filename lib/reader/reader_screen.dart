@@ -6,7 +6,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:lumaleaf_shell/shell.dart';
 import 'package:window_manager/window_manager.dart';

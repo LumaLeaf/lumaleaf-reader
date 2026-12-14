@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/reader/document_worker.dart';

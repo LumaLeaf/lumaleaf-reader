@@ -2,16 +2,16 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:engine_mock/engine_mock.dart';
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:flutter/foundation.dart';
 
 import 'document_worker.dart';
+import 'mock_source.dart';
 import 'page_raster_cache.dart';
 
 /// 打开文档 → 取页面几何 → 光栅化成 `ui.Image`。
 ///
-/// 只依赖 `engine_api`；真实实现与 Mock 由 [open] 时按 native 库是否可用选择。
+/// [open] 根据动态库是否可用选择文档源。
 class ReaderController extends ChangeNotifier {
   bool _disposed = false;
   int _revision = 0;

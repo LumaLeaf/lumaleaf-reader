@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:engine_quirewise/engine_quirewise.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';

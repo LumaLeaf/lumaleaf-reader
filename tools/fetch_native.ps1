@@ -11,9 +11,9 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     $Version = (Get-Content (Join-Path $root 'native-version.txt') -Raw).Trim()
 }
 
-if ($Version -cnotmatch '^native-v\d+\.\d+\.\d+$') { throw 'Invalid native release tag.' }
+if ($Version -cnotmatch '^native-v0\.2\.(0|[1-9][0-9]*)$') { throw 'Invalid native release tag.' }
 if (-not $Sha256) {
-    $uri = "https://api.github.com/repos/LumaLeaf/lumaleaf-engine/releases/tags/$Version"
+    $uri = "https://api.github.com/repos/Quirewise/quirewise-pdf-sdk/releases/tags/$Version"
     $release = Invoke-RestMethod -Uri $uri
     $asset = @($release.assets | Where-Object { $_.name -ceq 'quirewise.dll' })
     if ($asset.Count -ne 1 -or $asset[0].digest -cnotmatch '^sha256:([a-f0-9]{64})$') {
@@ -25,7 +25,7 @@ if ($Sha256 -notmatch '^[a-f0-9]{64}$') { throw 'Invalid SHA-256 digest.' }
 $dest = Join-Path $root 'third_party/quirewise'
 New-Item -ItemType Directory -Force -Path $dest | Out-Null
 
-$url = "https://github.com/LumaLeaf/lumaleaf-engine/releases/download/$Version/quirewise.dll"
+$url = "https://github.com/Quirewise/quirewise-pdf-sdk/releases/download/$Version/quirewise.dll"
 $out = Join-Path $dest 'quirewise.dll'
 Write-Host "GET $url"
 $pending = "$out.$PID.part"

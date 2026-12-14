@@ -19,16 +19,11 @@ dependencies:
       url: https://github.com/LumaLeaf/lumaleaf-ui.git
       ref: main
       path: packages/shell
-  engine_mock:
+  quirewise_pdf:
     git:
-      url: https://github.com/LumaLeaf/lumaleaf-engine.git
+      url: https://github.com/Quirewise/quirewise-pdf-sdk.git
       ref: native-v0.2.5
-      path: packages/engine_mock
-  engine_quirewise:
-    git:
-      url: https://github.com/LumaLeaf/lumaleaf-engine.git
-      ref: native-v0.2.5
-      path: packages/engine_quirewise
+      path: bindings/dart
   ffi: ^2.1.0
   crypto: ^3.0.6
   file_selector: ^1.0.3

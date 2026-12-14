@@ -24,9 +24,26 @@ def select(pin, candidate):
     return new > old
 
 
-def latest(repo):
+SDK = "Quirewise/quirewise-pdf-sdk"
+
+
+def latest_native(releases=None):
+    # The SDK also publishes regular vX.Y.Z releases on the same repository.
+    if releases is None:
+        pages = json.loads(subprocess.check_output([
+            "gh", "api", "--paginate", "--slurp", f"repos/{SDK}/releases?per_page=100",
+        ]))
+        releases = [item for page in pages for item in page]
+    stable = [item for item in releases if not item["draft"] and not item["prerelease"]
+              and item["tag_name"].startswith("native-v")]
+    if not stable:
+        raise ValueError("No published native release")
+    return max(stable, key=lambda item: item["published_at"])
+
+
+def latest_reader():
     data = json.loads(subprocess.check_output(
-        ["gh", "api", f"repos/LumaLeaf/lumaleaf-{repo}/releases/latest"]
+        ["gh", "api", "repos/LumaLeaf/lumaleaf-reader/releases/latest"]
     ))
     if data["draft"] or data["prerelease"]:
         raise ValueError("Only published stable releases are supported")
@@ -58,21 +75,21 @@ def preview_version(local, stable):
 def main():
     pin = Path("native-version.txt").read_text(encoding="utf-8").strip()
     spec = Path("pubspec.yaml").read_text(encoding="utf-8")
-    refs = re.findall(r"url: https://github\.com/LumaLeaf/lumaleaf-engine\.git\n +ref: (\S+)", spec)
-    if refs != [pin, pin]:
-        raise ValueError("Dart refs do not match native-version.txt")
-    native = latest("engine")
+    refs = re.findall(r"url: https://github\.com/Quirewise/quirewise-pdf-sdk\.git\n +ref: (\S+)\n +path: bindings/dart\n", spec)
+    if refs != [pin]:
+        raise ValueError("Dart binding does not match native-version.txt")
+    native = latest_native()
     tag = native["tag_name"]
     changed = select(pin, tag)
     print(f"{pin} -> {tag}, changed={changed}")
     if not changed and os.getenv("REBUILD") != "true":
         return
     sums = subprocess.check_output([
-        "gh", "release", "download", tag, "-R", "LumaLeaf/lumaleaf-engine",
+        "gh", "release", "download", tag, "-R", SDK,
         "-p", "SHA256SUMS", "-O", "-",
     ])
     verify_native(native, sums)
-    reader = latest("reader")
+    reader = latest_reader()
     stable = reader["tag_name"]
     local = re.search(r"(?m)^version: (\S+)$", spec).group(1)
     number = preview_version(local, stable)

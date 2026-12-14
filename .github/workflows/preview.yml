@@ -42,7 +42,8 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest discover -s tools -p test_preview.py
-      - id: check
+      - name: Resolve verified Quirewise PDF SDK assets
+        id: check
         env:
           GH_TOKEN: ${{ github.token }}
           REBUILD: ${{ inputs.rebuild || inputs.draft_version != '' }}

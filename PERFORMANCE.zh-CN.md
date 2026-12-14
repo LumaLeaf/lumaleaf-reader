@@ -9,6 +9,6 @@ python tools/make_mixed_pdf.py --scan "$env:TEMP/reader-scan.pdf"
 python tools/check_document_bytes.py third_party/quirewise/quirewise.dll "$env:TEMP/reader-scan.pdf" --page 1 --width 640 --repeat 50 --check
 ```
 
-该测试只测原生文档内存池。Flutter 图像缓存、进程总内存和首屏显示时间需分别测量。[引擎测试](https://github.com/LumaLeaf/lumaleaf-engine/blob/main/README.zh-CN.md)还会统计预热后的渲染耗时。
+该测试只测原生文档内存池。Flutter 图像缓存、进程总内存和首屏显示时间需分别测量。[引擎测试](https://github.com/Quirewise/quirewise-pdf-sdk/blob/main/bindings/dart/README.zh-CN.md)还会统计预热后的渲染耗时。
 
 对比时请固定设备、电源模式、样本和窗口尺寸，注明阅读器提交、原生库标签、系统、处理器、内存和原始输出。首次打开与重复缩放分别记录。
