@@ -15,6 +15,7 @@ import 'appearance.dart';
 import 'commands/command.dart';
 import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
+import 'file_version.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
 import 'properties/document_properties_dialog.dart';
@@ -360,6 +361,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       _tabs[i].restore = true;
       _persist(_tabs[i]);
     });
+    unawaited(_tabs[i].controller.probeExternalFile());
   }
 
   Future<void> _addTab(String path) async {
@@ -426,9 +428,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       tab.pageFraction = entry!.pageFraction;
     }
     tab.bookmarks.addAll(
-      (entry?.bookmarks ?? const <int>[]).where(
-        (v) => v >= 0 && v < tab.controller.pageCount,
-      ),
+      (entry?.bookmarks ?? const <int>[]).where((v) => v >= 0),
     );
     tab.record(tab.controller.page);
     tab.searching = initial && (widget.initialTab == 2 || tab.query.isNotEmpty);
@@ -652,6 +652,11 @@ class _ReaderScreenState extends State<ReaderScreen>
       _heldCommand = null;
       _heldShortcut = null;
       held?.release?.call();
+    } else {
+      final tab = _tab;
+      if (tab != null) {
+        unawaited(tab.controller.probeExternalFile(force: true));
+      }
     }
   }
 
@@ -738,6 +743,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (info == null) return;
     _showingProperties = true;
     try {
+      unawaited(tab.controller.probeExternalFile(force: true));
       final pageIndex = tab.controller.page;
       final page =
           tab.controller.cachedPageInfo(pageIndex) ??
@@ -1202,6 +1208,127 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  Future<void> _reloadTab(ReaderTabState tab) async {
+    if (!_tabs.contains(tab) || tab.controller.reloading) return;
+    final oldPage = tab.controller.page;
+    final ok = await tab.controller.reload();
+    if (!mounted || !_tabs.contains(tab)) return;
+    if (!ok) {
+      setState(() {});
+      return;
+    }
+    tab.restore = true;
+    if (tab.controller.page != oldPage) tab.pageFraction = 0;
+    if (tab.bookmarks.any((page) => page >= tab.controller.pageCount)) {
+      final colors = _colors;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: colors.surface,
+          behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 9),
+          content: Text(
+            '部分书签超出新文档页数，已保留，请核对。',
+            style: T.ui13.copyWith(color: colors.text),
+          ),
+        ),
+      );
+    }
+    _persist(tab);
+    setState(() {});
+  }
+
+  Widget _externalNotice(ReaderTabState tab) {
+    final c = _colors;
+    final controller = tab.controller;
+    final message = controller.reloading
+        ? '正在重新加载文档…'
+        : controller.reloadFailed
+        ? controller.reloadError ?? '重新加载失败，仍保留当前版本'
+        : controller.externalState == ExternalFileState.modified
+        ? '原文件已更新。当前仍显示已打开的版本。'
+        : controller.externalState == ExternalFileState.missing
+        ? '原文件已移动或当前不可访问。当前仍显示已打开的版本。'
+        : '';
+    final actions = <Widget>[
+      if (!controller.reloading) ...[
+        TextButton(
+          onPressed: () => unawaited(_reloadTab(tab)),
+          style: _noticeButtonStyle(c.text),
+          child: Text(controller.reloadFailed ? '重试重新加载' : '重新加载'),
+        ),
+        TextButton(
+          onPressed: controller.dismissExternalNotice,
+          style: _noticeButtonStyle(c.textSecondary),
+          child: const Text('保留当前版本'),
+        ),
+      ],
+    ];
+    final text = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Icon(Icons.info_outline_rounded, size: 15, color: c.accent),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            message,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: T.ui12.copyWith(color: c.text, height: 1.45),
+          ),
+        ),
+      ],
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(14, 4, 10, 4),
+      decoration: BoxDecoration(
+        color: c.chrome,
+        border: Border(bottom: BorderSide(color: c.chromeLine)),
+      ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final stacked =
+              constraints.maxWidth < 620 ||
+              MediaQuery.textScalerOf(context).scale(1) > 1.35;
+          if (stacked) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                text,
+                if (actions.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 23),
+                    child: Wrap(children: actions),
+                  ),
+              ],
+            );
+          }
+          return Row(
+            children: [
+              Expanded(child: text),
+              if (actions.isNotEmpty) Wrap(spacing: 2, children: actions),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  ButtonStyle _noticeButtonStyle(Color ink) => TextButton.styleFrom(
+    foregroundColor: ink,
+    textStyle: T.ui12,
+    minimumSize: const Size(0, 30),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
+    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    animationDuration: _appearance.motion
+        ? const Duration(milliseconds: 140)
+        : Duration.zero,
+  );
+
   Widget _moreMenu() {
     final c = _colors;
     final state = _availability;
@@ -1350,6 +1477,11 @@ class _ReaderScreenState extends State<ReaderScreen>
           onPageTap: () => _promptJumpToPage(),
           more: _moreMenu(),
         ),
+        if (tab != null &&
+            (tab.controller.externalNoticeVisible ||
+                tab.controller.reloading ||
+                tab.controller.reloadFailed))
+          _externalNotice(tab),
         Expanded(
           child: Row(
             children: [

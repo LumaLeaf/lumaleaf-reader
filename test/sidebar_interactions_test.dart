@@ -104,4 +104,32 @@ void main() {
       expect(toggled, [1, 0]);
     },
   );
+
+  testWidgets('bookmarks beyond the new page count are kept and marked', (
+    t,
+  ) async {
+    final doc = _Document();
+    addTearDown(doc.dispose);
+    final jumped = <int>[];
+    await t.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: ReaderSidebarBody(
+            controller: doc,
+            colors: InkColors.light,
+            tab: 2,
+            bookmarks: {0, 7},
+            onJump: jumped.add,
+          ),
+        ),
+      ),
+    );
+    expect(find.text('第 8 页 · 超出当前页数'), findsOneWidget);
+    await t.tap(find.text('第 8 页 · 超出当前页数'));
+    await t.pump();
+    expect(jumped, isEmpty);
+    await t.tap(find.text('第 1 页'));
+    await t.pump();
+    expect(jumped, [0]);
+  });
 }

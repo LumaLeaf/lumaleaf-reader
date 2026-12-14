@@ -65,13 +65,14 @@ class ReaderSidebarBody extends StatelessWidget {
           itemCount: pages.length,
           itemBuilder: (_, index) {
             final page = pages[index];
+            final valid = page >= 0 && page < controller.pageCount;
             final active = page == controller.page;
             return Material(
               color: active ? colors.accentSoft : Colors.transparent,
               borderRadius: BorderRadius.circular(5),
               child: InkWell(
                 borderRadius: BorderRadius.circular(5),
-                onTap: () => onJump(page),
+                onTap: valid ? () => onJump(page) : null,
                 child: Row(
                   children: [
                     const SizedBox(width: 10),
@@ -84,7 +85,7 @@ class ReaderSidebarBody extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        '第 ${page + 1} 页',
+                        valid ? '第 ${page + 1} 页' : '第 ${page + 1} 页 · 超出当前页数',
                         overflow: TextOverflow.ellipsis,
                         style: T.ui12.copyWith(
                           color: active ? colors.accent : colors.text,
