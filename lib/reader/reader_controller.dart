@@ -13,6 +13,14 @@ import 'page_raster_cache.dart';
 ///
 /// [open] 根据动态库是否可用选择文档源。
 class ReaderController extends ChangeNotifier {
+  static const missingMessage = '找不到该文件。它可能已被移动或删除。';
+  static const notAFileMessage = '所选项目不是可读取的文件。';
+  static const permissionMessage = '没有权限读取该文件。请检查权限后再试。';
+  static const unreadableMessage = '无法读取该文件。请检查它是否仍然可用。';
+  static const lockedMessage = '文档已加密，需要密码。';
+  static const corruptMessage = '无法打开此文档。文件可能已损坏或不是有效的 PDF。';
+  static const genericMessage = '无法打开此文档。请检查文件后再试。';
+
   bool _disposed = false;
   int _revision = 0;
   void _changed() {
@@ -72,6 +80,12 @@ class ReaderController extends ChangeNotifier {
     try {
       await _closeSource();
       if (revision != _revision) return;
+      final problem = await _probeFile(path);
+      if (revision != _revision) return;
+      if (problem != null) {
+        _error = problem;
+        return;
+      }
       final DocumentSource source = QuirewiseBindings.tryLoad() != null
           ? await DocumentWorker.start()
           : MockDocumentSource();
@@ -95,17 +109,47 @@ class ReaderController extends ChangeNotifier {
       unawaited(preloadPageInfos());
     } on EngineException catch (e) {
       if (revision != _revision) return;
-      _error = e.code == EngineErrorCode.locked ? '文档已加密，需要密码' : e.message;
+      _error = switch (e.code) {
+        EngineErrorCode.locked => lockedMessage,
+        EngineErrorCode.format || EngineErrorCode.truncated => corruptMessage,
+        EngineErrorCode.io => unreadableMessage,
+        EngineErrorCode.unsupported => '此文档包含当前无法支持的内容。',
+        EngineErrorCode.limit => '此文档超出当前可处理的范围。',
+        _ => genericMessage,
+      };
       await _closeSource();
-    } catch (e) {
+    } catch (_) {
       if (revision != _revision) return;
-      _error = '$e';
+      _error = genericMessage;
       await _closeSource();
     } finally {
       if (revision == _revision) {
         _busy = false;
         _changed();
       }
+    }
+  }
+
+  /// Resolves the path before handing it to the native source. This runs
+  /// asynchronously so a slow disk or network path never blocks the first
+  /// frame, and it keeps full paths out of the user-facing error text.
+  Future<String?> _probeFile(String path) async {
+    try {
+      final type = await FileSystemEntity.type(path);
+      if (type == FileSystemEntityType.notFound) return missingMessage;
+      if (type != FileSystemEntityType.file) return notAFileMessage;
+      final handle = await File(path).open(mode: FileMode.read);
+      await handle.close();
+      return null;
+    } on FileSystemException catch (error) {
+      final code = error.osError?.errorCode;
+      if (code == 2 || code == 3) return missingMessage;
+      if (code == 5) return permissionMessage;
+      return unreadableMessage;
+    } on ArgumentError {
+      return notAFileMessage;
+    } catch (_) {
+      return unreadableMessage;
     }
   }
 

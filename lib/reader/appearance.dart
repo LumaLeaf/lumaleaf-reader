@@ -5,7 +5,9 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 
+import '../platform/windows_pdf_association.dart';
 import 'recents.dart';
+import 'system_settings.dart';
 import 'update_dialog.dart';
 import 'update_schedule.dart';
 
@@ -20,15 +22,27 @@ enum _Desk {
   final Color? color;
 }
 
+enum _SettingsTab { appearance, system, update }
+
 class Appearance extends ChangeNotifier with WidgetsBindingObserver {
-  Appearance({File? file})
-    : _file =
-          file ??
-          File.fromUri(RecentsStore.directory.uri.resolve('appearance.json')) {
+  Appearance({
+    File? file,
+    PdfAssociationService? association,
+    bool? installed,
+    bool? windows,
+  }) : _file =
+           file ??
+           File.fromUri(RecentsStore.directory.uri.resolve('appearance.json')),
+       _association = association,
+       _installed = installed,
+       _windows = windows {
     WidgetsBinding.instance.addObserver(this);
   }
 
   final File _file;
+  PdfAssociationService? _association;
+  final bool? _installed;
+  final bool? _windows;
   late final updates = UpdateSchedule(_changed);
   var _mode = ThemeMode.light;
   var _palette = InkPalette.graphite;
@@ -41,6 +55,15 @@ class Appearance extends ChangeNotifier with WidgetsBindingObserver {
   bool _edited = false;
   bool _showing = false;
   Future<void> _pending = Future.value();
+
+  /// Injected in tests; the real channel is only created when the System page
+  /// actually needs it.
+  PdfAssociationService get association =>
+      _association ??= WindowsPdfAssociationService();
+
+  bool get installed => _installed ?? ReaderBuild.current.installed;
+
+  bool get windows => _windows ?? Platform.isWindows;
 
   Future<void> get saved => _pending;
   double get density => _density;
@@ -160,7 +183,6 @@ class Appearance extends ChangeNotifier with WidgetsBindingObserver {
   }) async {
     if (_showing) return;
     _showing = true;
-    var updateTab = false;
     try {
       await showDialog<void>(
         context: context,
@@ -168,16 +190,10 @@ class Appearance extends ChangeNotifier with WidgetsBindingObserver {
         animationStyle: motion ? null : AnimationStyle.noAnimation,
         builder: (context) => BackdropFilter(
           filter: ImageFilter.blur(sigmaX: 3, sigmaY: 3),
-          child: StatefulBuilder(
-            builder: (_, rebuild) => ListenableBuilder(
-              listenable: this,
-              builder: (_, _) => _AppearanceDialog(
-                this,
-                beforeInstall,
-                updateTab,
-                (value) => rebuild(() => updateTab = value),
-              ),
-            ),
+          child: ListenableBuilder(
+            listenable: this,
+            builder: (_, _) =>
+                _AppearanceDialog(prefs: this, beforeInstall: beforeInstall),
           ),
         ),
       );
@@ -187,19 +203,23 @@ class Appearance extends ChangeNotifier with WidgetsBindingObserver {
   }
 }
 
-class _AppearanceDialog extends StatelessWidget {
-  _AppearanceDialog(
-    this.prefs,
-    this.beforeInstall,
-    this.updateTab,
-    this.selectTab,
-  ) : c = prefs.colors;
+class _AppearanceDialog extends StatefulWidget {
+  const _AppearanceDialog({required this.prefs, this.beforeInstall});
 
-  final bool updateTab;
-  final ValueChanged<bool> selectTab;
   final Appearance prefs;
-  final InkColors c;
   final Future<void> Function()? beforeInstall;
+
+  @override
+  State<_AppearanceDialog> createState() => _AppearanceDialogState();
+}
+
+class _AppearanceDialogState extends State<_AppearanceDialog> {
+  _SettingsTab _tab = _SettingsTab.appearance;
+  SystemSettingsController? _system;
+
+  Appearance get prefs => widget.prefs;
+  Future<void> Function()? get beforeInstall => widget.beforeInstall;
+  InkColors get c => prefs.colors;
 
   static const _names = {
     InkPalette.graphite: ('石墨', 'Graphite'),
@@ -211,9 +231,34 @@ class _AppearanceDialog extends StatelessWidget {
   };
 
   @override
+  void dispose() {
+    _system?.dispose();
+    super.dispose();
+  }
+
+  void _select(_SettingsTab tab) {
+    if (tab == _tab) return;
+    setState(() {
+      _tab = tab;
+      if (tab == _SettingsTab.system && _system == null) {
+        _system = SystemSettingsController(
+          service: prefs.association,
+          installed: prefs.installed,
+          windows: prefs.windows,
+        );
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     void close() => Navigator.of(context).pop();
     final narrow = MediaQuery.sizeOf(context).width < 560;
+    final tabs = <_SettingsTab, String>{
+      _SettingsTab.appearance: '外观设置',
+      if (prefs.windows) _SettingsTab.system: '系统',
+      _SettingsTab.update: '软件更新',
+    };
     return Dialog(
       insetPadding: const EdgeInsets.all(12),
       backgroundColor: c.surface,
@@ -237,18 +282,23 @@ class _AppearanceDialog extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(
-                        child: Platform.isWindows
+                        child: prefs.windows
                             ? Align(
                                 alignment: Alignment.centerLeft,
                                 child: _segments(
-                                  updateTab,
-                                  const {false: '外观设置', true: '软件更新'},
-                                  selectTab,
+                                  _tab,
+                                  tabs,
+                                  _select,
                                   icons: narrow
                                       ? null
-                                      : const {
-                                          false: Icons.palette_outlined,
-                                          true: Icons.system_update_alt_rounded,
+                                      : {
+                                          _SettingsTab.appearance:
+                                              Icons.palette_outlined,
+                                          if (prefs.windows)
+                                            _SettingsTab.system:
+                                                Icons.desktop_windows_outlined,
+                                          _SettingsTab.update:
+                                              Icons.system_update_alt_rounded,
                                         },
                                 ),
                               )
@@ -273,7 +323,7 @@ class _AppearanceDialog extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (updateTab) ...[
+                if (_tab == _SettingsTab.update) ...[
                   UpdateRow(
                     colors: c,
                     motion: prefs.motion,
@@ -287,7 +337,13 @@ class _AppearanceDialog extends StatelessWidget {
                     }, prefs.updates.select),
                   ),
                   _updateInfo(),
-                ] else ...[
+                ] else if (_tab == _SettingsTab.system)
+                  SystemSettingsPane(
+                    controller: _system!,
+                    colors: c,
+                    motion: prefs.motion,
+                  )
+                else ...[
                   _row(
                     '外观模式',
                     _segments(
@@ -366,7 +422,7 @@ class _AppearanceDialog extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 17),
                   child: Row(
                     children: [
-                      if (!updateTab)
+                      if (_tab == _SettingsTab.appearance)
                         TextButton.icon(
                           onPressed: prefs._reset,
                           style: _button(c.textSecondary, padding: 6),

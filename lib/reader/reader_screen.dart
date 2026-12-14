@@ -207,10 +207,50 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (!mounted) return;
     if (widget.initialDark) _appearance.forceDark();
     setState(() => _recents = entries);
-    for (final path in widget.initialPaths) {
-      if (path.isNotEmpty) unawaited(_openPath(path, initial: true));
+    if (widget.initialPaths.isNotEmpty) {
+      unawaited(_openInitialPaths(widget.initialPaths));
     }
     if (Platform.isWindows) unawaited(_checkForUpdates());
+  }
+
+  Future<void> _openInitialPaths(List<String> paths) async {
+    final seen = <String>{};
+    final queue = [
+      for (final path in paths)
+        if (path.trim().isNotEmpty && seen.add(path)) path,
+    ];
+    if (queue.isEmpty) return;
+    final multiple = queue.length > 1;
+    var failures = 0;
+    for (final path in queue) {
+      final opened = await _openPath(
+        path,
+        initial: true,
+        keepFocusOnFailure: multiple,
+      );
+      if (!opened) failures++;
+    }
+    if (failures > 0 && multiple && mounted) _showOpenFailures(failures);
+  }
+
+  void _showOpenFailures(int count) {
+    final colors = _colors;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: colors.surface,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 9),
+        content: Text(
+          '$count 个文件无法打开。可在对应标签中查看原因，或重新选择文件。',
+          style: T.ui13.copyWith(color: colors.text),
+        ),
+        action: SnackBarAction(
+          textColor: colors.accent,
+          label: '选择其他文件',
+          onPressed: _openDialog,
+        ),
+      ),
+    );
   }
 
   Future<void> _saveBeforeInstall() async {
@@ -316,16 +356,21 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (mounted) await _openPath(path);
   }
 
-  Future<void> _openPath(String path, {bool initial = false}) async {
+  Future<bool> _openPath(
+    String path, {
+    bool initial = false,
+    bool keepFocusOnFailure = false,
+  }) async {
     final existing = _tabs.indexWhere((t) => t.path == path);
     if (existing >= 0) {
       final controller = _tabs[existing].controller;
       if (controller.busy || controller.hasDocument) {
         _select(existing);
-        return;
+        return true;
       }
       _closeTab(existing);
     }
+    final previous = _home || _tabs.isEmpty ? null : _tabs[_active];
     final entry = _entry(path);
     _flushPosition();
     final tab = ReaderTabState(path)
@@ -349,8 +394,17 @@ class _ReaderScreenState extends State<ReaderScreen>
     });
     _readerFocus.requestFocus();
     await tab.controller.open(path);
-    if (!mounted || !_tabs.contains(tab) || tab.controller.pageCount == 0) {
-      return;
+    if (!mounted || !_tabs.contains(tab)) return false;
+    if (tab.controller.pageCount == 0 || !tab.controller.hasDocument) {
+      if (keepFocusOnFailure && previous != null && _tabs.contains(previous)) {
+        setState(() {
+          _active = _tabs.indexOf(previous);
+          _home = false;
+          previous.restore = true;
+        });
+        _readerFocus.requestFocus();
+      }
+      return false;
     }
     final target = initial && widget.initialPage > 0
         ? widget.initialPage - 1
@@ -371,6 +425,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (tab == _tab) _readerFocus.requestFocus();
     _persist(tab);
     setState(() {});
+    return true;
   }
 
   void _search() {

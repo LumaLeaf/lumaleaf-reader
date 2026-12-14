@@ -6,6 +6,8 @@ param(
     [Parameter(Mandatory)][string]$SourceDir,
     [Parameter(Mandatory)][string]$OutputDir,
     [switch]$TestBuild,
+    [ValidatePattern('^[A-Za-z0-9._-]+$')][string]$TestAppId,
+    [ValidatePattern('^[A-Za-z0-9._-]+$')][string]$TestTag,
     [switch]$StagePortableRuntime
 )
 
@@ -82,7 +84,16 @@ $baseName = "lumaleaf-reader-v$number-win-x64-setup"
 $defines = @("/DReaderVersion=$number", "/DReleaseDir=$source", "/DCrtDir=$crt", "/DChineseMessages=$language")
 if ($TestBuild) {
     $defines += '/DIsolatedTest=1'
-    $baseName += '-isolated-test'
+    if ($TestAppId) {
+        $defines += "/DTestAppId=$TestAppId"
+    }
+    if ($TestTag) {
+        $baseName += "-isolated-test-$TestTag"
+    } else {
+        $baseName += '-isolated-test'
+    }
+} elseif ($TestAppId -or $TestTag) {
+    throw 'TestAppId and TestTag are only valid with TestBuild.'
 }
 & $compiler '/Q' @defines "/O$target" "/F$baseName" "$PSScriptRoot/reader.iss"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)." }

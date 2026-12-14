@@ -103,6 +103,11 @@ jobs:
         run: |
           if ((Get-FileHash $env:QUIREWISE_DLL).Hash -ne $env:NATIVE_HASH) { throw 'DLL changed during build.' }
           ./tools/package_release.ps1 -Version "v$env:PREVIEW"
+      - name: Check installer template and isolated registration
+        run: |
+          python windows/installer/verify_template.py
+          if ($LASTEXITCODE) { throw 'Installer template check failed.' }
+          ./windows/installer/test-association.ps1 -SourceDir build/windows/x64/runner/Release
       - name: Test install, upgrade, repair, downgrade rejection and uninstall
         env:
           STABLE: ${{ needs.plan.outputs.stable }}
