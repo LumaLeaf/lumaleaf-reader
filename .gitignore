@@ -1,0 +1,13 @@
+.dart_tool/
+.packages
+build/
+*.iml
+.idea/
+pubspec.lock
+*.log
+
+# 本地叠加（指向兄弟仓库）
+pubspec_overrides.yaml
+
+# native 产物由 tools/fetch_native.ps1 下载
+third_party/quirewise/
