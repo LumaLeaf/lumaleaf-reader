@@ -17,6 +17,7 @@ import 'commands/command.dart';
 import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
 import 'file_version.dart';
+import 'open_queue.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
 import 'printing/print_preview_dialog.dart';
@@ -29,10 +30,10 @@ import 'reader_page.dart';
 import 'reader_sidebar.dart';
 import 'update_dialog.dart';
 
-Future<String?> pickPdf() async {
+Future<List<String>> pickPdfs() async {
   const group = XTypeGroup(label: 'PDF', extensions: <String>['pdf']);
-  final file = await openFile(acceptedTypeGroups: const [group]);
-  return file?.path;
+  final files = await openFiles(acceptedTypeGroups: const [group]);
+  return [for (final file in files) file.path];
 }
 
 enum FitMode { width, page, manual }
@@ -190,6 +191,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _home = false;
   bool _dragging = false;
   bool _hand = false;
+  int _selectionEpoch = 0;
   bool _space = false;
   bool get _panEnabled => _hand || _space;
   bool _sidebarOpen = true;
@@ -234,7 +236,8 @@ class _ReaderScreenState extends State<ReaderScreen>
     final seen = <String>{};
     final queue = [
       for (final path in paths)
-        if (path.trim().isNotEmpty && seen.add(path)) path,
+        if (path.trim().isNotEmpty && seen.add(OpenQueueBuilder.pathKey(path)))
+          path,
     ];
     if (queue.isEmpty) return;
     final multiple = queue.length > 1;
@@ -359,6 +362,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _select(int i) {
     _flushPosition();
+    _selectionEpoch++;
     _readerFocus.requestFocus();
     setState(() {
       _active = i;
@@ -378,17 +382,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     String path, {
     bool initial = false,
     bool keepFocusOnFailure = false,
+    bool activate = true,
   }) async {
-    final existing = _tabs.indexWhere((t) => t.path == path);
+    final key = OpenQueueBuilder.pathKey(path);
+    final existing = _tabs.indexWhere(
+      (t) => OpenQueueBuilder.pathKey(t.path) == key,
+    );
     if (existing >= 0) {
       final controller = _tabs[existing].controller;
       if (controller.busy || controller.hasDocument) {
-        _select(existing);
+        if (activate) _select(existing);
         return true;
       }
       _closeTab(existing);
     }
-    final previous = _home || _tabs.isEmpty ? null : _tabs[_active];
+    final previous = !activate || _home || _tabs.isEmpty
+        ? null
+        : _tabs[_active];
     final entry = _entry(path);
     _flushPosition();
     final tab = ReaderTabState(path)
@@ -406,15 +416,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     tab.controller.addListener(_onControllerChanged);
     tab.scroll.addListener(() => _onScroll(tab));
     setState(() {
-      _home = false;
-      _tabs.add(tab);
-      _active = _tabs.length - 1;
+      if (activate) {
+        _home = false;
+        _tabs.add(tab);
+        _active = _tabs.length - 1;
+      } else {
+        _tabs.add(tab);
+      }
     });
-    _readerFocus.requestFocus();
+    if (activate) _readerFocus.requestFocus();
     await tab.controller.open(path);
     if (!mounted || !_tabs.contains(tab)) return false;
     if (tab.controller.pageCount == 0 || !tab.controller.hasDocument) {
-      if (keepFocusOnFailure && previous != null && _tabs.contains(previous)) {
+      if (activate &&
+          keepFocusOnFailure &&
+          previous != null &&
+          _tabs.contains(previous) &&
+          _tab == tab) {
         setState(() {
           _active = _tabs.indexOf(previous);
           _home = false;
@@ -438,7 +456,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     tab.record(tab.controller.page);
     tab.searching = initial && (widget.initialTab == 2 || tab.query.isNotEmpty);
     tab.restore = true;
-    if (tab == _tab) _readerFocus.requestFocus();
+    if (activate && tab == _tab) _readerFocus.requestFocus();
     _persist(tab);
     setState(() {});
     return true;
@@ -605,12 +623,70 @@ class _ReaderScreenState extends State<ReaderScreen>
   }
 
   Future<void> _openDialog() async {
-    final path = await pickPdf();
-    if (path != null) await _addTab(path);
+    final paths = await pickPdfs();
+    if (paths.isNotEmpty) await _openPickedPaths(paths);
+  }
+
+  Future<void> _openPickedPaths(List<String> paths) async {
+    await _ready;
+    if (!mounted) return;
+    final queue = await OpenQueueBuilder.build(paths);
+    if (!mounted) return;
+    final notices = <String>[];
+    if (queue.ignored > 0) {
+      notices.add('已忽略 ${queue.ignored} 个非 PDF 文件或文件夹');
+    }
+    if (queue.duplicates > 0) {
+      notices.add('已忽略 ${queue.duplicates} 个重复项目');
+    }
+    if (queue.paths.isEmpty) {
+      if (notices.isNotEmpty) _showQueueNotice(notices.join('，'));
+      return;
+    }
+    await _openQueuedPaths(queue.paths);
+    if (notices.isNotEmpty && mounted) {
+      _showQueueNotice(notices.join('，'));
+    }
+  }
+
+  Future<void> _openQueuedPaths(List<String> paths) async {
+    var failures = 0;
+    var activated = false;
+    var userInteracted = false;
+    for (final path in paths) {
+      final activate = !activated && !userInteracted;
+      final epoch = _selectionEpoch;
+      final opened = await _openPath(
+        path,
+        keepFocusOnFailure: activate && paths.length > 1,
+        activate: activate,
+      );
+      if (opened) {
+        activated = true;
+      } else {
+        failures++;
+        if (_selectionEpoch != epoch) userInteracted = true;
+      }
+      if (!mounted) return;
+    }
+    if (failures > 0 && paths.length > 1) _showOpenFailures(failures);
+  }
+
+  void _showQueueNotice(String message) {
+    final colors = _colors;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: colors.surface,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 8),
+        content: Text(message, style: T.ui13.copyWith(color: colors.text)),
+      ),
+    );
   }
 
   void _closeTab(int index) {
     if (index < 0 || index >= _tabs.length) return;
+    _selectionEpoch++;
     if (index == _active) _flushPosition();
     final tab = _tabs.removeAt(index);
     tab.dispose();
@@ -954,12 +1030,9 @@ class _ReaderScreenState extends State<ReaderScreen>
           onDragExited: (_) => setState(() => _dragging = false),
           onDragDone: (details) {
             setState(() => _dragging = false);
-            for (final file in details.files) {
-              if (file.path.toLowerCase().endsWith('.pdf')) {
-                _addTab(file.path);
-                break;
-              }
-            }
+            unawaited(
+              _openPickedPaths([for (final file in details.files) file.path]),
+            );
           },
           child: Stack(
             children: [
