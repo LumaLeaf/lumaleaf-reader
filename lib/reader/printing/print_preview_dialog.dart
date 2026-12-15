@@ -1232,7 +1232,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(
-              '此打印机不支持双面打印。',
+              '当前版本未启用双面打印。',
               style: T.ui12.copyWith(color: colors.textSecondary),
             ),
           ),
@@ -1240,7 +1240,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
           Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              '此打印机不支持彩色打印。',
+              '当前版本未启用彩色打印。',
               style: T.ui12.copyWith(color: colors.textSecondary),
             ),
           ),

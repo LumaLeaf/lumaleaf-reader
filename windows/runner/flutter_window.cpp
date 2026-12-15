@@ -3,6 +3,7 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "printing/print_service.h"
 #include "window_open_queue.h"
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
@@ -30,6 +31,8 @@ bool FlutterWindow::OnCreate() {
       flutter_controller_->engine()->messenger());
   window_open_queue_channel_ = window_open_queue::CreateChannel(
       flutter_controller_->engine()->messenger());
+  printing_channel_ = printing::CreateChannel(
+      flutter_controller_->engine()->messenger());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -47,6 +50,7 @@ bool FlutterWindow::OnCreate() {
 void FlutterWindow::OnDestroy() {
   pdf_association_channel_.reset();
   window_open_queue_channel_.reset();
+  printing_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }

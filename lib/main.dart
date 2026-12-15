@@ -6,6 +6,7 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'platform/printing/print_contract.dart';
+import 'platform/printing/windows_print_service.dart';
 import 'platform/windows_open_queue.dart';
 import 'reader/launch_arguments.dart';
 import 'reader/reader_screen.dart';
@@ -95,6 +96,7 @@ Future<void> main(List<String> args) async {
       initialSingle: launch.single,
       initialPaper: launch.paper,
       initialPage: launch.page,
+      printService: Platform.isWindows ? WindowsPrintService() : null,
       windowOpenQueue: Platform.isWindows ? WindowsOpenQueueService() : null,
     ),
   );

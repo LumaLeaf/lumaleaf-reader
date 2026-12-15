@@ -37,6 +37,10 @@ class FlutterWindow : public Win32Window {
   // Fixed queue channel for single-instance file handoff.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       window_open_queue_channel_;
+
+  // Printer enumeration and confirmed printable geometry.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      printing_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_
