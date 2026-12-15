@@ -81,7 +81,7 @@ void main() {
     expect(find.byType(GridView), findsOneWidget);
     await tester.tap(find.byTooltip('更多操作'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('移除阅读记录'));
+    await tester.tap(find.text('从最近阅读移除'));
     await tester.pumpAndSettle();
     expect(find.text('暂无收藏'), findsOneWidget);
   });

@@ -9,6 +9,9 @@ abstract interface class ReaderCommandHost {
   void openDocumentDialog();
   void openDocumentProperties();
   void openPrintPreview();
+  void copyDocumentName();
+  void copyDocumentPath();
+  void revealDocument();
   void focusFind();
   void findNext({bool reverse = false});
   void promptPageJump();
@@ -83,6 +86,42 @@ CommandRegistry buildReaderCommands(ReaderCommandHost host) {
       enabled: (_) => true,
       allowWhileEditing: true,
       execute: host.openPrintPreview,
+    ),
+    ReaderCommand(
+      id: 'copy_name',
+      group: CommandGroup.file,
+      title: '复制文件名',
+      englishTitle: 'Copy file name',
+      aliases: const ['copy name', 'filename', '复制', '文件名'],
+      scopes: _readerOnly,
+      visible: _readerDocument,
+      enabled: (_) => true,
+      allowWhileEditing: true,
+      execute: host.copyDocumentName,
+    ),
+    ReaderCommand(
+      id: 'copy_path',
+      group: CommandGroup.file,
+      title: '复制完整路径',
+      englishTitle: 'Copy full path',
+      aliases: const ['copy path', 'full path', '复制', '路径'],
+      scopes: _readerOnly,
+      visible: _readerDocument,
+      enabled: (_) => true,
+      allowWhileEditing: true,
+      execute: host.copyDocumentPath,
+    ),
+    ReaderCommand(
+      id: 'reveal_file',
+      group: CommandGroup.file,
+      title: '在文件夹中显示',
+      englishTitle: 'Show in folder',
+      aliases: const ['reveal', 'folder', '定位', '文件夹'],
+      scopes: _readerOnly,
+      visible: _readerDocument,
+      enabled: (_) => true,
+      allowWhileEditing: true,
+      execute: host.revealDocument,
     ),
     ReaderCommand(
       id: 'find',

@@ -15,6 +15,9 @@ class _FakeFiles implements DocumentFileService {
   DiskFileInfo? info;
   bool fail = false;
   bool revealResult = true;
+  RevealResult revealOutcome = RevealResult.selected;
+  bool openFolderResult = true;
+  String? openedFolder;
   Completer<DiskFileInfo?>? pending;
   int stats = 0;
   int reveals = 0;
@@ -34,6 +37,19 @@ class _FakeFiles implements DocumentFileService {
     reveals++;
     revealed = path;
     return revealResult;
+  }
+
+  @override
+  Future<RevealResult> reveal(String path) async {
+    reveals++;
+    revealed = path;
+    return revealOutcome;
+  }
+
+  @override
+  Future<bool> openFolder(String path) async {
+    openedFolder = path;
+    return openFolderResult;
   }
 }
 

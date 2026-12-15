@@ -19,6 +19,15 @@ class _FakeHost implements ReaderCommandHost {
   void openPrintPreview() => calls.add('print');
 
   @override
+  void copyDocumentName() => calls.add('copy_name');
+
+  @override
+  void copyDocumentPath() => calls.add('copy_path');
+
+  @override
+  void revealDocument() => calls.add('reveal');
+
+  @override
   void focusFind() => calls.add('find');
 
   @override
@@ -160,6 +169,18 @@ void main() {
     expect(print.shortcutLabel, 'Ctrl+P');
     print.execute();
     expect(host.calls, ['print']);
+  });
+
+  test('file location actions are available for an open document', () {
+    final visible = registry
+        .visibleCommands(_reader)
+        .map((command) => command.id)
+        .toSet();
+    expect(visible, containsAll(['copy_name', 'copy_path', 'reveal_file']));
+    registry.byId('copy_name')!.execute();
+    registry.byId('copy_path')!.execute();
+    registry.byId('reveal_file')!.execute();
+    expect(host.calls, ['copy_name', 'copy_path', 'reveal']);
   });
 
   test('page boundary commands are disabled with an actionable reason', () {

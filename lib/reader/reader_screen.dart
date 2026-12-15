@@ -17,6 +17,7 @@ import 'commands/command.dart';
 import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
 import 'file_version.dart';
+import 'file_operations.dart';
 import 'open_queue.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
@@ -28,12 +29,19 @@ import 'recents.dart';
 import 'start_screen.dart';
 import 'reader_page.dart';
 import 'reader_sidebar.dart';
+import 'relocate.dart';
 import 'update_dialog.dart';
 
 Future<List<String>> pickPdfs() async {
   const group = XTypeGroup(label: 'PDF', extensions: <String>['pdf']);
   final files = await openFiles(acceptedTypeGroups: const [group]);
   return [for (final file in files) file.path];
+}
+
+Future<String?> pickPdf() async {
+  const group = XTypeGroup(label: 'PDF', extensions: <String>['pdf']);
+  final file = await openFile(acceptedTypeGroups: const [group]);
+  return file?.path;
 }
 
 enum FitMode { width, page, manual }
@@ -110,6 +118,7 @@ class ReaderTabState {
   int rotation = 0;
   bool singlePage = false;
   bool paper = false;
+  bool hidden = false;
 
   List<double>? offsets;
   double offsetsWidth = -1;
@@ -180,6 +189,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver
     implements ReaderCommandHost {
   final _tabs = <ReaderTabState>[];
+  final _files = const LocalDocumentFileService();
   int _active = 0;
 
   List<RecentEntry> _recents = const [];
@@ -202,6 +212,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _showingShortcuts = false;
   bool _showingProperties = false;
   bool _showingPrint = false;
+  bool _relocating = false;
   late bool _zen = widget.initialZen;
   bool get _dark => _appearance.dark;
   InkColors get _colors => _appearance.colors;
@@ -325,8 +336,12 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  RecentEntry? _entry(String path) =>
-      _recents.where((e) => e.path == path).firstOrNull;
+  RecentEntry? _entry(String path) {
+    final key = OpenQueueBuilder.pathKey(path);
+    return _recents
+        .where((entry) => OpenQueueBuilder.pathKey(entry.path) == key)
+        .firstOrNull;
+  }
 
   void _save(List<RecentEntry> next) {
     _recents = next;
@@ -345,6 +360,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       page: tab.controller.page,
       zoom: tab.zoomFactor,
       updatedAt: DateTime.now(),
+      hidden: tab.hidden,
       fitPage: tab.fitMode == FitMode.page,
       manualZoom: tab.fitMode == FitMode.manual,
       starred: _entry(tab.path)?.starred ?? false,
@@ -385,6 +401,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     bool activate = true,
   }) async {
     final key = OpenQueueBuilder.pathKey(path);
+    _markVisible(path);
     final existing = _tabs.indexWhere(
       (t) => OpenQueueBuilder.pathKey(t.path) == key,
     );
@@ -684,6 +701,185 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
+  void _markVisible(String path) {
+    final key = OpenQueueBuilder.pathKey(path);
+    var changed = false;
+    final next = <RecentEntry>[];
+    for (final entry in _recents) {
+      if (OpenQueueBuilder.pathKey(entry.path) == key && entry.hidden) {
+        next.add(entry.withHidden(false));
+        changed = true;
+      } else {
+        next.add(entry);
+      }
+    }
+    if (changed) _save(next);
+    for (final tab in _tabs) {
+      if (OpenQueueBuilder.pathKey(tab.path) == key) tab.hidden = false;
+    }
+  }
+
+  void _hideRecent(String path) {
+    final key = OpenQueueBuilder.pathKey(path);
+    var changed = false;
+    final next = <RecentEntry>[];
+    for (final entry in _recents) {
+      if (OpenQueueBuilder.pathKey(entry.path) == key) {
+        next.add(entry.withHidden(true));
+        if (!entry.hidden) changed = true;
+      } else {
+        next.add(entry);
+      }
+    }
+    for (final tab in _tabs) {
+      if (OpenQueueBuilder.pathKey(tab.path) == key) tab.hidden = true;
+    }
+    if (changed) setState(() => _save(next));
+  }
+
+  void _forgetRecent(String path) {
+    final key = OpenQueueBuilder.pathKey(path);
+    final next = [
+      for (final entry in _recents)
+        if (OpenQueueBuilder.pathKey(entry.path) != key) entry,
+    ];
+    final wasHome = _home;
+    _selectionEpoch++;
+    for (var index = _tabs.length - 1; index >= 0; index--) {
+      if (OpenQueueBuilder.pathKey(_tabs[index].path) != key) continue;
+      final tab = _tabs.removeAt(index);
+      tab.dispose();
+      if (_tabs.isEmpty) {
+        _active = 0;
+      } else if (index < _active) {
+        _active--;
+      } else if (_active >= _tabs.length) {
+        _active = _tabs.length - 1;
+      }
+    }
+    if (_tabs.isEmpty && !wasHome) _zen = false;
+    setState(() => _save(next));
+  }
+
+  Future<void> _relocateRecent(String oldPath) async {
+    if (_relocating) return;
+    await _ready;
+    if (!mounted) return;
+    final oldKey = OpenQueueBuilder.pathKey(oldPath);
+    final oldEntry = _recents
+        .where((entry) => OpenQueueBuilder.pathKey(entry.path) == oldKey)
+        .firstOrNull;
+    if (oldEntry == null) return;
+    final newPath = await pickPdf();
+    if (!mounted || newPath == null) return;
+    final newKey = OpenQueueBuilder.pathKey(newPath);
+    if (newKey == oldKey) return;
+    _relocating = true;
+    final probe = ReaderController();
+    try {
+      await probe.open(newPath);
+      if (!mounted) return;
+      if (!probe.hasDocument) {
+        await _showRelocateMessage(
+          '无法重新定位',
+          probe.error ?? ReaderController.genericMessage,
+        );
+        return;
+      }
+      final newCount = probe.pageCount;
+      final targetEntry = _recents
+          .where((entry) => OpenQueueBuilder.pathKey(entry.path) == newKey)
+          .firstOrNull;
+      final oldCount = oldEntry.pageCount;
+      final notice = relocateNotice(
+        oldPageCount: oldCount,
+        newPageCount: newCount,
+        targetExists: targetEntry != null,
+      );
+      if (notice != null) {
+        final confirmed = await _confirmRelocate(notice);
+        if (!mounted || confirmed != true) return;
+      }
+      final merge = mergeRelocatedRecent(
+        recents: _recents,
+        oldEntry: oldEntry,
+        newPath: newPath,
+        newPageCount: newCount,
+      );
+      _save(merge.recents);
+      if (!mounted) return;
+      for (var index = _tabs.length - 1; index >= 0; index--) {
+        final tab = _tabs[index];
+        if (OpenQueueBuilder.pathKey(tab.path) == oldKey &&
+            !tab.controller.hasDocument) {
+          _closeTab(index);
+        }
+      }
+      _showQueueNotice('已重新定位到 ${merge.merged.title}');
+    } finally {
+      probe.dispose();
+      _relocating = false;
+    }
+  }
+
+  Future<void> _showRelocateMessage(String title, String message) async {
+    final colors = _colors;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.surface,
+        title: Text(
+          title,
+          style: T.ui16.copyWith(
+            fontWeight: FontWeight.w600,
+            color: colors.text,
+          ),
+        ),
+        content: Text(
+          message,
+          style: T.ui13.copyWith(color: colors.text, height: 1.5),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<bool?> _confirmRelocate(String message) {
+    final colors = _colors;
+    return showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: colors.surface,
+        title: Text(
+          '重新定位文档',
+          style: T.ui16.copyWith(
+            fontWeight: FontWeight.w600,
+            color: colors.text,
+          ),
+        ),
+        content: Text(
+          message,
+          style: T.ui13.copyWith(color: colors.text, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('继续'),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _closeTab(int index) {
     if (index < 0 || index >= _tabs.length) return;
     _selectionEpoch++;
@@ -819,6 +1015,130 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void openPrintPreview() => unawaited(_openPrintPreview());
+
+  @override
+  void copyDocumentName() => unawaited(_copyCurrentFileName());
+
+  @override
+  void copyDocumentPath() => unawaited(_copyCurrentDocumentPath());
+
+  @override
+  void revealDocument() => unawaited(_revealCurrentDocument());
+
+  Future<void> _copyCurrentFileName() async {
+    final tab = _tab;
+    if (tab == null) return;
+    await _copyReaderText(tab.title, '已复制文件名');
+  }
+
+  Future<void> _copyCurrentDocumentPath() async {
+    final tab = _tab;
+    if (tab == null) return;
+    await _copyReaderText(tab.path, '已复制完整路径');
+  }
+
+  Future<void> _copyReaderText(String text, String success) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var message = success;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException {
+      message = '未能访问剪贴板';
+    }
+    if (!mounted) return;
+    final colors = _colors;
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        backgroundColor: colors.surface,
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+        content: Text(message, style: T.ui13.copyWith(color: colors.text)),
+      ),
+    );
+  }
+
+  Future<void> _revealCurrentDocument() async {
+    final tab = _tab;
+    if (tab == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await _files.reveal(tab.path);
+    if (!mounted) return;
+    final colors = _colors;
+    switch (result) {
+      case RevealResult.selected:
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: colors.surface,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+            content: Text(
+              '已在文件夹中选中该文件',
+              style: T.ui13.copyWith(color: colors.text),
+            ),
+          ),
+        );
+      case RevealResult.parentAvailable:
+        final open = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            backgroundColor: colors.surface,
+            title: Text(
+              '原文件已移动或不可访问',
+              style: T.ui16.copyWith(
+                fontWeight: FontWeight.w600,
+                color: colors.text,
+              ),
+            ),
+            content: Text(
+              '是否打开它所在的文件夹？不会自动搜索硬盘。',
+              style: T.ui13.copyWith(color: colors.text, height: 1.5),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('打开文件夹'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (open == true) {
+          final opened = await _files.openFolder(File(tab.path).parent.path);
+          if (!mounted) return;
+          messenger.hideCurrentSnackBar();
+          messenger.showSnackBar(
+            SnackBar(
+              backgroundColor: colors.surface,
+              behavior: SnackBarBehavior.floating,
+              duration: const Duration(seconds: 3),
+              content: Text(
+                opened ? '已打开文件夹' : '未能打开文件夹',
+                style: T.ui13.copyWith(color: colors.text),
+              ),
+            ),
+          );
+        }
+      case RevealResult.failed:
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            backgroundColor: colors.surface,
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 3),
+            content: Text(
+              '未能打开所在的文件夹',
+              style: T.ui13.copyWith(color: colors.text),
+            ),
+          ),
+        );
+    }
+  }
 
   Future<void> _openPrintPreview() async {
     final service = widget.printService;
@@ -1234,12 +1554,13 @@ class _ReaderScreenState extends State<ReaderScreen>
                 for (final e in _recents) e.path == path ? e.toggleStar() : e,
               ]),
             ),
-            onRemove: (path) => setState(
-              () => _save(_recents.where((e) => e.path != path).toList()),
-            ),
+            onRemove: _hideRecent,
+            onForget: _forgetRecent,
             colors: _colors,
             onOpenPath: (path) => _addTab(path),
             onChooseFile: _openDialog,
+            fileService: _files,
+            onRelocate: (path) => unawaited(_relocateRecent(path)),
           ),
         ),
       ],

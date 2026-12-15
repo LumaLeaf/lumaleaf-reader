@@ -12,6 +12,7 @@ class RecentEntry {
     required this.zoom,
     required this.updatedAt,
     this.starred = false,
+    this.hidden = false,
     this.bookmarks = const [],
     this.fitPage = false,
     this.manualZoom = false,
@@ -25,6 +26,7 @@ class RecentEntry {
   final double zoom;
   final DateTime updatedAt;
   final bool starred;
+  final bool hidden;
   final bool fitPage;
   final bool manualZoom;
   final double pageFraction;
@@ -38,6 +40,22 @@ class RecentEntry {
     zoom: zoom,
     updatedAt: updatedAt,
     starred: !starred,
+    hidden: hidden,
+    bookmarks: bookmarks,
+    fitPage: fitPage,
+    manualZoom: manualZoom,
+    pageFraction: pageFraction,
+  );
+
+  RecentEntry withHidden(bool value) => RecentEntry(
+    path: path,
+    title: title,
+    pageCount: pageCount,
+    page: page,
+    zoom: zoom,
+    updatedAt: updatedAt,
+    starred: starred,
+    hidden: value,
     bookmarks: bookmarks,
     fitPage: fitPage,
     manualZoom: manualZoom,
@@ -49,6 +67,7 @@ class RecentEntry {
   Map<String, Object?> toJson() => {
     'path': path,
     'starred': starred,
+    'hidden': hidden,
     'bookmarks': bookmarks,
     'fitPage': fitPage,
     'manualZoom': manualZoom,
@@ -62,6 +81,7 @@ class RecentEntry {
 
   factory RecentEntry.fromJson(Map<String, Object?> json) => RecentEntry(
     starred: json['starred'] == true,
+    hidden: json['hidden'] == true,
     fitPage: json['fitPage'] == true,
     manualZoom: json['manualZoom'] == true,
     pageFraction:

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -5,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 
 import 'home_cover.dart';
+import 'file_operations.dart';
 import 'recents.dart';
 
 enum _Sort {
@@ -16,7 +18,16 @@ enum _Sort {
   final String label;
 }
 
-enum _Action { open, star, copy, remove }
+enum _Action {
+  open,
+  star,
+  copyName,
+  copyPath,
+  reveal,
+  relocate,
+  remove,
+  forget,
+}
 
 class StartScreen extends StatefulWidget {
   const StartScreen({
@@ -31,6 +42,9 @@ class StartScreen extends StatefulWidget {
     required this.onGrid,
     required this.onRemove,
     required this.onStar,
+    this.fileService = const LocalDocumentFileService(),
+    this.onRelocate,
+    this.onForget,
   });
 
   final List<RecentEntry> recents;
@@ -43,6 +57,9 @@ class StartScreen extends StatefulWidget {
   final ValueChanged<bool> onGrid;
   final ValueChanged<String> onRemove;
   final ValueChanged<String> onStar;
+  final DocumentFileService fileService;
+  final ValueChanged<String>? onRelocate;
+  final ValueChanged<String>? onForget;
 
   @override
   State<StartScreen> createState() => _StartScreenState();
@@ -122,7 +139,7 @@ class _StartScreenState extends State<StartScreen> {
     final matches = widget.recents
         .where(
           (e) =>
-              (!_stars || e.starred) &&
+              (_stars ? e.starred : !e.hidden) &&
               (e.title.toLowerCase().contains(query) ||
                   e.path.toLowerCase().contains(query)),
         )
@@ -780,6 +797,7 @@ class _StartScreenState extends State<StartScreen> {
     final overlay =
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final anchor = overlay.globalToLocal(point);
+    const menuWidth = 204.0;
     PopupMenuItem<_Action> item(_Action action, IconData icon, String name) =>
         PopupMenuItem(
           value: action,
@@ -796,14 +814,14 @@ class _StartScreenState extends State<StartScreen> {
       context: context,
       position: RelativeRect.fromRect(
         Rect.fromLTWH(
-          anchor.dx - (alignRight ? 174 : 0),
+          anchor.dx - (alignRight ? menuWidth : 0),
           anchor.dy,
-          alignRight ? 174 : 0,
+          alignRight ? menuWidth : 0,
           0,
         ),
         Offset.zero & overlay.size,
       ),
-      constraints: const BoxConstraints.tightFor(width: 174),
+      constraints: const BoxConstraints.tightFor(width: menuWidth),
       color: c.surface,
       surfaceTintColor: Colors.transparent,
       elevation: 5,
@@ -815,8 +833,14 @@ class _StartScreenState extends State<StartScreen> {
       items: [
         item(_Action.open, Icons.menu_book_outlined, '打开文档'),
         item(_Action.star, Icons.star_outline, doc.starred ? '取消收藏' : '添加收藏'),
-        item(_Action.copy, Icons.copy_outlined, '复制文件名'),
-        item(_Action.remove, Icons.history_toggle_off, '移除阅读记录'),
+        item(_Action.copyName, Icons.copy_outlined, '复制文件名'),
+        item(_Action.copyPath, Icons.link_outlined, '复制完整路径'),
+        item(_Action.reveal, Icons.folder_open_outlined, '在文件夹中显示'),
+        if (widget.onRelocate != null)
+          item(_Action.relocate, Icons.drive_file_move_outline, '重新定位…'),
+        item(_Action.remove, Icons.history_toggle_off, '从最近阅读移除'),
+        if (widget.onForget != null)
+          item(_Action.forget, Icons.delete_outline, '忘记此文档…'),
       ],
     );
     if (!mounted) return;
@@ -827,24 +851,156 @@ class _StartScreenState extends State<StartScreen> {
         widget.onStar(doc.path);
       case _Action.remove:
         widget.onRemove(doc.path);
-      case _Action.copy:
         final messenger = ScaffoldMessenger.of(context);
-        var message = '已复制文件名';
-        try {
-          await Clipboard.setData(ClipboardData(text: doc.title));
-        } on PlatformException {
-          message = '未能访问剪贴板';
-        }
-        if (mounted) {
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              doc.starred || doc.bookmarks.isNotEmpty
+                  ? '已从最近阅读移除，收藏和书签仍保留'
+                  : '已从最近阅读移除',
+            ),
+            duration: const Duration(seconds: 3),
+          ),
+        );
+      case _Action.forget:
+        await _forget(doc);
+      case _Action.copyName:
+        await _copyText(doc.title, '已复制文件名');
+      case _Action.copyPath:
+        await _copyText(doc.path, '已复制完整路径');
+      case _Action.reveal:
+        await _reveal(doc);
+      case _Action.relocate:
+        widget.onRelocate?.call(doc.path);
+      case null:
+        return;
+    }
+  }
+
+  Future<void> _copyText(String text, String success) async {
+    final messenger = ScaffoldMessenger.of(context);
+    var message = success;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+    } on PlatformException {
+      message = '未能访问剪贴板';
+    }
+    if (mounted) {
+      messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
+      );
+    }
+  }
+
+  Future<void> _forget(RecentEntry doc) async {
+    final details = <String>[
+      '阅读进度（第 ${doc.page + 1} / ${doc.pageCount} 页）',
+      doc.starred ? '收藏（已收藏）' : '收藏（未收藏）',
+      '${doc.bookmarks.length} 个书签',
+    ];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: c.surface,
+        title: Text(
+          '忘记此文档？',
+          style: T.ui16.copyWith(fontWeight: FontWeight.w600, color: c.text),
+        ),
+        content: Text(
+          '将从本机记录中清除：${details.join('、')}。\n'
+          '原文件不会被删除或修改。',
+          style: T.ui13.copyWith(color: c.text, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('忘记'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (confirmed != true) return;
+    widget.onForget?.call(doc.path);
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('已忘记此文档的本地记录'),
+        duration: Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<void> _reveal(RecentEntry doc) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final result = await widget.fileService.reveal(doc.path);
+    if (!mounted) return;
+    switch (result) {
+      case RevealResult.selected:
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('已在文件夹中选中该文件'),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      case RevealResult.parentAvailable:
+        final open = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            backgroundColor: c.surface,
+            title: Text(
+              '原文件已移动或不可访问',
+              style: T.ui16.copyWith(
+                fontWeight: FontWeight.w600,
+                color: c.text,
+              ),
+            ),
+            content: Text(
+              '是否打开它所在的文件夹？不会自动搜索硬盘。',
+              style: T.ui13.copyWith(color: c.text, height: 1.5),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: const Text('打开文件夹'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (open == true) {
+          final opened = await widget.fileService.openFolder(
+            File(doc.path).parent.path,
+          );
+          if (!mounted) return;
+          messenger.hideCurrentSnackBar();
           messenger.showSnackBar(
             SnackBar(
-              content: Text(message),
-              duration: const Duration(seconds: 2),
+              content: Text(opened ? '已打开文件夹' : '未能打开文件夹'),
+              duration: const Duration(seconds: 3),
             ),
           );
         }
-      case null:
-        return;
+      case RevealResult.failed:
+        messenger.hideCurrentSnackBar();
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('未能打开所在的文件夹'),
+            duration: Duration(seconds: 3),
+          ),
+        );
     }
   }
 }
