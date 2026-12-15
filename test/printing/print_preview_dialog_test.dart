@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -79,6 +80,79 @@ SimulatedPrintService _service({
   printers: [_printer(permissionKnown: permissionKnown, dpi: dpi)],
   pageDelay: pageDelay,
   failAtPlacement: failAtPlacement,
+);
+
+class _ControlledPrintService implements PrintService {
+  _ControlledPrintService(this.printers);
+
+  final List<PrinterInfo> printers;
+  final Map<String, List<Completer<PrinterCapabilities>>> _pending = {};
+  final List<String> queries = [];
+  int listCalls = 0;
+
+  @override
+  Future<List<PrinterInfo>> listPrinters() async {
+    listCalls++;
+    return printers;
+  }
+
+  @override
+  Future<PrinterCapabilities> queryCapabilities(
+    String printerId, {
+    String? paperId,
+    bool landscape = false,
+    bool duplex = false,
+    bool color = false,
+  }) {
+    queries.add(printerId);
+    final completer = Completer<PrinterCapabilities>();
+    _pending.putIfAbsent(printerId, () => []).add(completer);
+    return completer.future;
+  }
+
+  void completeNext(String printerId, PrinterCapabilities capabilities) {
+    final queue = _pending[printerId];
+    if (queue == null || queue.isEmpty) {
+      throw StateError('no pending query for $printerId');
+    }
+    queue.removeAt(0).complete(capabilities);
+  }
+
+  @override
+  Future<PrintJob> startJob(PrintPlan plan) async {
+    throw const PrintException('controlled service does not submit jobs');
+  }
+}
+
+PrinterCapabilities _controlledCaps(
+  String printerId, {
+  required String paperName,
+  required String version,
+}) => PrinterCapabilities(
+  printerId: printerId,
+  printerName: printerId,
+  configurationVersion: version,
+  paperId: 'paper-$printerId',
+  paperName: paperName,
+  paperWidthMm: 210,
+  paperHeightMm: 297,
+  printableLeftMm: 5,
+  printableTopMm: 5,
+  printableWidthMm: 200,
+  printableHeightMm: 287,
+  dpiX: 96,
+  dpiY: 96,
+  landscape: false,
+  paperOptions: [
+    PaperOption(
+      id: 'paper-$printerId',
+      name: paperName,
+      widthMm: 210,
+      heightMm: 297,
+      isDefault: true,
+    ),
+  ],
+  printPermissionKnown: true,
 );
 
 Future<void> _settle(WidgetTester tester, {int turns = 12}) async {
@@ -308,7 +382,7 @@ void main() {
       expect(job.pages, hasLength(3));
       expect(job.plan.placements.map((p) => p.documentPage), [0, 1, 2]);
       expect(find.textContaining('已提交到打印队列'), findsOneWidget);
-    expect(find.textContaining('3 页，3 份'), findsOneWidget);
+      expect(find.textContaining('3 页，3 份'), findsOneWidget);
       expect(
         source.closeCalls,
         0,
@@ -344,6 +418,70 @@ void main() {
       expect(retry.onPressed, isNotNull);
       expect(find.byKey(const Key('print-button')), findsNothing);
       await tester.tap(find.byKey(const Key('print-close')));
+      await _settle(tester);
+    },
+  );
+
+  testWidgets(
+    'P04 stale capability results are ignored and unsupported options stay hidden',
+    (tester) async {
+      final source = _FakeSource(pageCount: 2);
+      final session =
+          await tester.runAsync(() => _session(source)) as DocumentSession;
+      final service = _ControlledPrintService(const [
+        PrinterInfo(id: 'device-a', name: '设备甲', isDefault: true),
+        PrinterInfo(id: 'device-b', name: '设备乙'),
+      ]);
+      await _openDialog(tester, service: service, session: session);
+      await _settle(tester, turns: 4);
+      expect(service.listCalls, 1);
+      expect(service.queries, ['device-a']);
+
+      service.completeNext(
+        'device-a',
+        _controlledCaps('device-a', paperName: '甲纸-初始', version: 'a1'),
+      );
+      await _settle(tester, turns: 8);
+      expect(find.text('甲纸-初始'), findsOneWidget);
+      expect(find.byKey(const Key('print-duplex')), findsNothing);
+      expect(find.byKey(const Key('print-color')), findsNothing);
+      expect(find.text('当前版本未启用双面打印。'), findsOneWidget);
+      expect(find.text('当前版本未启用彩色打印。'), findsOneWidget);
+
+      Future<void> choosePrinter(String name) async {
+        await tester.tap(find.byKey(const Key('print-printer')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.tap(find.text(name).last);
+        await tester.pump();
+      }
+
+      await choosePrinter('设备乙');
+      await _settle(tester, turns: 3);
+      expect(service.queries, ['device-a', 'device-b']);
+      await choosePrinter('设备甲');
+      await _settle(tester, turns: 3);
+      expect(service.queries, ['device-a', 'device-b', 'device-a']);
+
+      // The slower response for device B must not populate the panel after
+      // the user has already switched back to device A.
+      service.completeNext(
+        'device-b',
+        _controlledCaps('device-b', paperName: '乙纸-过期', version: 'b1'),
+      );
+      await _settle(tester, turns: 5);
+      expect(find.text('乙纸-过期'), findsNothing);
+      expect(find.byKey(const Key('print-paper')), findsNothing);
+
+      service.completeNext(
+        'device-a',
+        _controlledCaps('device-a', paperName: '甲纸-最新', version: 'a2'),
+      );
+      await _settle(tester, turns: 8);
+      expect(find.text('甲纸-最新'), findsOneWidget);
+      expect(find.text('乙纸-过期'), findsNothing);
+      expect(find.byKey(const Key('print-paper')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('print-cancel')));
       await _settle(tester);
     },
   );

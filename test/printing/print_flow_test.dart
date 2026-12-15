@@ -85,7 +85,8 @@ void main() {
       expect(find.text('打印预览'), findsOneWidget);
       await waitFor(
         tester,
-        () => find.byKey(const Key('print-range-current')).evaluate().isNotEmpty,
+        () =>
+            find.byKey(const Key('print-range-current')).evaluate().isNotEmpty,
       );
 
       final backup = File('${copy.path}.old');
@@ -106,6 +107,80 @@ void main() {
       expect(job.plan.placements.single.documentPage, 0);
       expect(find.textContaining('已提交到打印队列'), findsOneWidget);
 
+      await tester.tap(find.byKey(const Key('print-close')));
+      await settle(tester);
+      await tester.pumpWidget(const SizedBox());
+      await settle(tester, turns: 20);
+    },
+  );
+
+  testWidgets(
+    'P08 twenty preview/cancel cycles keep reading interactive and submit only confirmed pages',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 820);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final service = SimulatedPrintService(
+        printers: const [
+          SimulatedPrinter(
+            id: 'sim-a',
+            name: '合成打印机 A',
+            isDefault: true,
+            duplexSupported: true,
+            colorSupported: true,
+            dpi: 96,
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ReaderApp(initialPaths: [copy.path], printService: service),
+      );
+      await waitFor(
+        tester,
+        () =>
+            find.byType(ReaderPage).evaluate().isNotEmpty &&
+            find.byType(ReaderToolBar).evaluate().isNotEmpty,
+      );
+      await settle(tester);
+
+      Future<void> openPreview() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyP);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await waitFor(
+          tester,
+          () => find
+              .byKey(const Key('print-range-current'))
+              .evaluate()
+              .isNotEmpty,
+        );
+        await settle(tester, turns: 2);
+      }
+
+      for (var cycle = 0; cycle < 20; cycle++) {
+        await openPreview();
+        expect(find.text('打印预览'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('print-cancel')));
+        await settle(tester, turns: 4);
+        await waitFor(
+          tester,
+          () => find.text('打印预览').evaluate().isEmpty,
+          turns: 30,
+        );
+        expect(find.text('打印预览'), findsNothing);
+        expect(service.jobs, isEmpty);
+        expect(find.byType(ReaderPage), findsWidgets);
+      }
+
+      await openPreview();
+      await tester.tap(find.byKey(const Key('print-range-current')));
+      await settle(tester, turns: 4);
+      await tester.tap(find.byKey(const Key('print-button')));
+      await settle(tester, turns: 30);
+      expect(service.startJobCalls, 1);
+      expect(service.jobs.single.committed, isTrue);
+      expect(service.jobs.single.plan.placements, hasLength(1));
+      expect(service.jobs.single.pages, hasLength(1));
       await tester.tap(find.byKey(const Key('print-close')));
       await settle(tester);
       await tester.pumpWidget(const SizedBox());
