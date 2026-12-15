@@ -220,10 +220,13 @@ void main() {
   testWidgets(
     'a wheel burst cannot carry into another document or a closing tab',
     (t) async {
-      // Separate tab paths let the test run with only the bundled fixture.
-      final other =
-          Platform.environment['LUMALEAF_TEST_PDF'] ??
-          'testdata/mixed-sizes.pdf';
+      // Relative and absolute paths for one file now open the same tab.
+      var other = Platform.environment['LUMALEAF_TEST_PDF'];
+      if (other == null) {
+        final dir = Directory.systemTemp.createTempSync('lumaleaf-wheel-');
+        addTearDown(() => dir.deleteSync(recursive: true));
+        other = File(fixture).copySync('${dir.path}/second.pdf').path;
+      }
       await _open(t, ReaderApp(initialPaths: [fixture, other]));
       ReaderInput canvas() => t.widget<ReaderInput>(find.byType(ReaderInput));
       final second = t
