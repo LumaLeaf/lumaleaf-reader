@@ -6,6 +6,7 @@ import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'platform/printing/print_contract.dart';
+import 'platform/windows_open_queue.dart';
 import 'reader/launch_arguments.dart';
 import 'reader/reader_screen.dart';
 import 'reader/window_geometry.dart';
@@ -94,6 +95,7 @@ Future<void> main(List<String> args) async {
       initialSingle: launch.single,
       initialPaper: launch.paper,
       initialPage: launch.page,
+      windowOpenQueue: Platform.isWindows ? WindowsOpenQueueService() : null,
     ),
   );
 }
@@ -111,6 +113,7 @@ class ReaderApp extends StatelessWidget {
     this.initialPaper = false,
     this.initialPage = 0,
     this.printService,
+    this.windowOpenQueue,
   });
 
   final List<String> initialPaths;
@@ -123,6 +126,7 @@ class ReaderApp extends StatelessWidget {
   final bool initialPaper;
   final int initialPage;
   final PrintService? printService;
+  final WindowOpenQueueService? windowOpenQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +150,7 @@ class ReaderApp extends StatelessWidget {
         initialPaper: initialPaper,
         initialPage: initialPage,
         printService: printService,
+        windowOpenQueue: windowOpenQueue,
       ),
     );
   }

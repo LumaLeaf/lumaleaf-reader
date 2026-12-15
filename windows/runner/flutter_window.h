@@ -33,6 +33,10 @@ class FlutterWindow : public Win32Window {
   // Narrow channel for the .pdf association status and the settings jump.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
       pdf_association_channel_;
+
+  // Fixed queue channel for single-instance file handoff.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>>
+      window_open_queue_channel_;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

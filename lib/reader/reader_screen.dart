@@ -12,6 +12,7 @@ import 'package:lumaleaf_shell/shell.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../platform/printing/print_contract.dart';
+import '../platform/windows_open_queue.dart';
 import 'appearance.dart';
 import 'closed_tabs.dart';
 import 'commands/command.dart';
@@ -170,6 +171,7 @@ class ReaderScreen extends StatefulWidget {
     this.initialPaper = false,
     this.initialPage = 0,
     this.printService,
+    this.windowOpenQueue,
   });
 
   final List<String> initialPaths;
@@ -182,6 +184,7 @@ class ReaderScreen extends StatefulWidget {
   final bool initialPaper;
   final int initialPage;
   final PrintService? printService;
+  final WindowOpenQueueService? windowOpenQueue;
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -217,6 +220,11 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _showingPrint = false;
   bool _relocating = false;
   bool _reopening = false;
+  Future<void> _initialOpen = Future<void>.value();
+  StreamSubscription<List<ExternalOpenRequest>>? _windowOpenSubscription;
+  final _externalOpenQueue = <ExternalOpenRequest>[];
+  final _externalRequestIds = <String>{};
+  bool _drainingExternalOpen = false;
   Timer? _windowGeometryTimer;
   WindowGeometry? _lastWindowGeometry;
   late bool _zen = widget.initialZen;
@@ -234,6 +242,13 @@ class _ReaderScreenState extends State<ReaderScreen>
     _sidebarTab = widget.initialTab == 1 ? 1 : 0;
     _commands = buildReaderCommands(this);
     _ready = _initialize();
+    final openQueue = widget.windowOpenQueue;
+    if (openQueue != null) {
+      _windowOpenSubscription = openQueue.requests.listen(
+        _onExternalOpenRequests,
+      );
+      openQueue.start();
+    }
     if (Platform.isWindows) {
       windowManager.addListener(this);
       unawaited(_initWindowGeometry());
@@ -248,7 +263,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (widget.initialDark) _appearance.forceDark();
     setState(() => _recents = entries);
     if (widget.initialPaths.isNotEmpty) {
-      unawaited(_openInitialPaths(widget.initialPaths));
+      _initialOpen = _openInitialPaths(widget.initialPaths);
     }
     if (Platform.isWindows) unawaited(_checkForUpdates());
   }
@@ -696,6 +711,51 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
   }
 
+  void _onExternalOpenRequests(List<ExternalOpenRequest> requests) {
+    if (!mounted) return;
+    for (final request in requests) {
+      if (!_externalRequestIds.add(request.id)) continue;
+      if (_externalRequestIds.length > 64) {
+        _externalRequestIds.remove(_externalRequestIds.first);
+      }
+      _externalOpenQueue.add(request);
+    }
+    unawaited(_drainExternalOpenQueue());
+  }
+
+  Future<void> _drainExternalOpenQueue() async {
+    if (_drainingExternalOpen) return;
+    _drainingExternalOpen = true;
+    try {
+      await _ready;
+      await _initialOpen;
+      while (mounted && _externalOpenQueue.isNotEmpty) {
+        final request = _externalOpenQueue.removeAt(0);
+        try {
+          await _bringWindowToFrontForOpen();
+          if (!mounted) return;
+          if (request.paths.isNotEmpty) {
+            await _openPickedPaths(request.paths);
+          }
+        } catch (_) {
+          // Keep processing later handoffs even if one request is malformed.
+        }
+      }
+    } finally {
+      _drainingExternalOpen = false;
+    }
+  }
+
+  Future<void> _bringWindowToFrontForOpen() async {
+    if (!Platform.isWindows) return;
+    try {
+      await windowManager.show();
+      await windowManager.focus();
+    } catch (_) {
+      // The system may refuse foreground activation; the open still proceeds.
+    }
+  }
+
   Future<void> _openQueuedPaths(List<String> paths) async {
     var failures = 0;
     var activated = false;
@@ -992,6 +1052,9 @@ class _ReaderScreenState extends State<ReaderScreen>
       _windowGeometryTimer?.cancel();
       _saveWindowGeometrySync();
     }
+    _windowOpenSubscription?.cancel();
+    _windowOpenSubscription = null;
+    widget.windowOpenQueue?.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _readerFocus.removeListener(_focusChanged);
     _readerFocus.dispose();
