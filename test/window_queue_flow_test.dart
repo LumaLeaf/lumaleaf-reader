@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/main.dart';
 import 'package:lumaleaf_reader/platform/windows_open_queue.dart';
@@ -114,4 +115,59 @@ void main() {
       expect(queue.disposed, isTrue);
     },
   );
+
+  testWidgets('a failed poll retries and the same request opens once', (
+    tester,
+  ) async {
+    var calls = 0;
+    const channel = MethodChannel(WindowsOpenQueueService.channelName);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          expect(call.method, 'takePendingOpenRequests');
+          calls++;
+          if (calls == 1) {
+            throw PlatformException(code: 'not_ready');
+          }
+          return [
+            {
+              'id': 'retry-single',
+              'paths': [b.path],
+            },
+          ];
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    final queue = WindowsOpenQueueService(
+      pollInterval: const Duration(milliseconds: 80),
+    );
+    tester.view.physicalSize = const Size(1280, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      ReaderApp(initialPaths: [a.path], windowOpenQueue: queue),
+    );
+    await waitFor(
+      tester,
+      () =>
+          find.byType(ReaderTitleBar).evaluate().isNotEmpty &&
+          tester
+                  .widget<ReaderTitleBar>(find.byType(ReaderTitleBar))
+                  .paths
+                  ?.length ==
+              2 &&
+          find.byType(ReaderPage).evaluate().isNotEmpty,
+      turns: 120,
+    );
+    // Let several more polls return the same request id.
+    await settle(tester, turns: 10);
+    final bar = tester.widget<ReaderTitleBar>(find.byType(ReaderTitleBar));
+    expect(bar.paths, [a.path, b.path]);
+    expect(calls, greaterThanOrEqualTo(4));
+
+    await tester.pumpWidget(const SizedBox());
+    await settle(tester, turns: 20);
+  });
 }

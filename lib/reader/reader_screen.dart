@@ -49,6 +49,8 @@ Future<String?> pickPdf() async {
 
 enum FitMode { width, page, manual }
 
+enum _TabAction { copyName, copyPath, reveal, close, closeOthers }
+
 // Resolve zoom against the new extents during layout, before the viewport
 // paints. A post-frame jump would expose a frame at the old scroll offset.
 class _ZoomController extends ScrollController {
@@ -172,6 +174,8 @@ class ReaderScreen extends StatefulWidget {
     this.initialPage = 0,
     this.printService,
     this.windowOpenQueue,
+    this.fileService = const LocalDocumentFileService(),
+    this.pickPdfFile,
   });
 
   final List<String> initialPaths;
@@ -185,6 +189,11 @@ class ReaderScreen extends StatefulWidget {
   final int initialPage;
   final PrintService? printService;
   final WindowOpenQueueService? windowOpenQueue;
+  final DocumentFileService fileService;
+
+  /// Overrides the file picker used by "重新定位…". Production uses the
+  /// system picker; tests inject a deterministic selection or cancellation.
+  final Future<String?> Function()? pickPdfFile;
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -194,7 +203,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     with WidgetsBindingObserver, WindowListener
     implements ReaderCommandHost {
   final _tabs = <ReaderTabState>[];
-  final _files = const LocalDocumentFileService();
+  DocumentFileService get _files => widget.fileService;
   final _closedTabs = ClosedTabHistory();
   int _active = 0;
 
@@ -827,6 +836,35 @@ class _ReaderScreenState extends State<ReaderScreen>
     if (changed) setState(() => _save(next));
   }
 
+  /// Hides every recent-reading entry without deleting files or any related
+  /// data. Favorites, bookmarks and reading progress stay in the record; open
+  /// tabs keep their hidden flag so closing them cannot repopulate the list.
+  void _clearRecent() {
+    var changed = false;
+    final next = <RecentEntry>[];
+    for (final entry in _recents) {
+      if (entry.hidden) {
+        next.add(entry);
+      } else {
+        next.add(entry.withHidden(true));
+        changed = true;
+      }
+    }
+    final hiddenKeys = {
+      for (final entry in next)
+        if (entry.hidden) OpenQueueBuilder.pathKey(entry.path),
+    };
+    for (final closed in _closedTabs.entries) {
+      if (hiddenKeys.contains(OpenQueueBuilder.pathKey(closed.path))) {
+        _closedTabs.removePath(closed.path);
+      }
+    }
+    for (final tab in _tabs) {
+      tab.hidden = true;
+    }
+    if (changed) setState(() => _save(next));
+  }
+
   void _forgetRecent(String path) {
     final key = OpenQueueBuilder.pathKey(path);
     _closedTabs.removePath(path);
@@ -861,7 +899,8 @@ class _ReaderScreenState extends State<ReaderScreen>
         .where((entry) => OpenQueueBuilder.pathKey(entry.path) == oldKey)
         .firstOrNull;
     if (oldEntry == null) return;
-    final newPath = await pickPdf();
+    final picker = widget.pickPdfFile ?? pickPdf;
+    final newPath = await picker();
     if (!mounted || newPath == null) return;
     final newKey = OpenQueueBuilder.pathKey(newPath);
     if (newKey == oldKey) return;
@@ -897,8 +936,8 @@ class _ReaderScreenState extends State<ReaderScreen>
         newPath: newPath,
         newPageCount: newCount,
       );
-      _save(merge.recents);
       if (!mounted) return;
+      setState(() => _save(merge.recents));
       for (var index = _tabs.length - 1; index >= 0; index--) {
         final tab = _tabs[index];
         if (OpenQueueBuilder.pathKey(tab.path) == oldKey &&
@@ -1042,6 +1081,102 @@ class _ReaderScreenState extends State<ReaderScreen>
       _active = _tabs.length - 1;
     }
     setState(() {});
+  }
+
+  /// Closes every tab except [keep]. The target becomes active even when it
+  /// was not active at the time of the menu action.
+  void _closeOtherTabs(ReaderTabState keep) {
+    if (_tabs.length <= 1 || !_tabs.contains(keep)) return;
+    while (_tabs.length > 1) {
+      final keepIndex = _tabs.indexOf(keep);
+      if (keepIndex < 0) return;
+      _closeTab(keepIndex == 0 ? 1 : 0);
+    }
+    final index = _tabs.indexOf(keep);
+    if (index >= 0 && mounted) {
+      setState(() {
+        _active = index;
+        _home = false;
+      });
+    }
+  }
+
+  Future<void> _showTabMenu(int index, Offset globalPosition) async {
+    if (index < 0 || index >= _tabs.length) return;
+    final tab = _tabs[index];
+    final c = _colors;
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final anchor = overlay.globalToLocal(globalPosition);
+    PopupMenuItem<_TabAction> item(
+      _TabAction action,
+      IconData icon,
+      String label, {
+      bool enabled = true,
+    }) => PopupMenuItem<_TabAction>(
+      value: action,
+      enabled: enabled,
+      height: 36,
+      child: Row(
+        spacing: 11,
+        children: [
+          Icon(
+            icon,
+            size: 17,
+            color: enabled ? c.textSecondary : c.textTertiary,
+          ),
+          Text(
+            label,
+            style: T.ui13.copyWith(
+              color: enabled ? c.text : c.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
+    final action = await showMenu<_TabAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        Rect.fromLTWH(anchor.dx, anchor.dy, 0, 0),
+        Offset.zero & overlay.size,
+      ),
+      constraints: const BoxConstraints.tightFor(width: 204),
+      color: c.surface,
+      surfaceTintColor: Colors.transparent,
+      elevation: 5,
+      shadowColor: c.shadow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(9),
+        side: BorderSide(color: c.chromeLine),
+      ),
+      items: [
+        item(_TabAction.copyName, Icons.copy_outlined, '复制文件名'),
+        item(_TabAction.copyPath, Icons.link_outlined, '复制完整路径'),
+        item(_TabAction.reveal, Icons.folder_open_outlined, '在文件夹中显示'),
+        const PopupMenuDivider(height: 4),
+        item(_TabAction.close, Icons.close, '关闭标签'),
+        item(
+          _TabAction.closeOthers,
+          Icons.tab_unselected_outlined,
+          '关闭其他标签',
+          enabled: _tabs.length > 1,
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case _TabAction.copyName:
+        await _copyReaderText(tab.title, '已复制文件名');
+      case _TabAction.copyPath:
+        await _copyReaderText(tab.path, '已复制完整路径');
+      case _TabAction.reveal:
+        await _revealDocumentPath(tab.path);
+      case _TabAction.close:
+        final current = _tabs.indexOf(tab);
+        if (current >= 0) _closeTab(current);
+      case _TabAction.closeOthers:
+        _closeOtherTabs(tab);
+    }
   }
 
   @override
@@ -1326,8 +1461,12 @@ class _ReaderScreenState extends State<ReaderScreen>
   Future<void> _revealCurrentDocument() async {
     final tab = _tab;
     if (tab == null) return;
+    await _revealDocumentPath(tab.path);
+  }
+
+  Future<void> _revealDocumentPath(String path) async {
     final messenger = ScaffoldMessenger.of(context);
-    final result = await _files.reveal(tab.path);
+    final result = await _files.reveal(path);
     if (!mounted) return;
     final colors = _colors;
     switch (result) {
@@ -1374,7 +1513,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         );
         if (!mounted) return;
         if (open == true) {
-          final opened = await _files.openFolder(File(tab.path).parent.path);
+          final opened = await _files.openFolder(File(path).parent.path);
           if (!mounted) return;
           messenger.hideCurrentSnackBar();
           messenger.showSnackBar(
@@ -1821,6 +1960,7 @@ class _ReaderScreenState extends State<ReaderScreen>
             ),
             onRemove: _hideRecent,
             onForget: _forgetRecent,
+            onClearRecent: _clearRecent,
             colors: _colors,
             onOpenPath: (path) => _addTab(path),
             onChooseFile: _openDialog,
@@ -1854,6 +1994,8 @@ class _ReaderScreenState extends State<ReaderScreen>
         home: !tabs,
         onSelect: _select,
         onClose: _closeTab,
+        onTabContextMenu: (index, position) =>
+            unawaited(_showTabMenu(index, position)),
         onOpen: _openDialog,
         onHome: () {
           _flushPosition();

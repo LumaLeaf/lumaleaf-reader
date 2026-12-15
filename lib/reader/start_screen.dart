@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -45,6 +46,7 @@ class StartScreen extends StatefulWidget {
     this.fileService = const LocalDocumentFileService(),
     this.onRelocate,
     this.onForget,
+    this.onClearRecent,
   });
 
   final List<RecentEntry> recents;
@@ -60,6 +62,7 @@ class StartScreen extends StatefulWidget {
   final DocumentFileService fileService;
   final ValueChanged<String>? onRelocate;
   final ValueChanged<String>? onForget;
+  final VoidCallback? onClearRecent;
 
   @override
   State<StartScreen> createState() => _StartScreenState();
@@ -451,6 +454,41 @@ class _StartScreenState extends State<StartScreen> {
             tab(true),
             const Spacer(),
             if (!layout.narrow) ...[search, const SizedBox(width: 16)],
+            if (widget.onClearRecent != null &&
+                !_stars &&
+                widget.recents.any((entry) => !entry.hidden))
+              PopupMenuButton<String>(
+                key: const Key('recents-menu'),
+                tooltip: '最近阅读操作',
+                padding: EdgeInsets.zero,
+                icon: Icon(
+                  Icons.more_horiz,
+                  size: 19,
+                  color: c.textSecondary,
+                ),
+                color: c.surface,
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: 'clear',
+                    height: 36,
+                    child: Row(
+                      spacing: 11,
+                      children: [
+                        Icon(
+                          Icons.history_toggle_off,
+                          size: 17,
+                          color: c.textSecondary,
+                        ),
+                        Text(
+                          '清空最近阅读…',
+                          style: T.ui13.copyWith(color: c.text),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                onSelected: (_) => unawaited(_confirmClearRecents()),
+              ),
             view(false),
             const SizedBox(width: 4),
             view(true),
@@ -892,6 +930,61 @@ class _StartScreenState extends State<StartScreen> {
         SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
       );
     }
+  }
+
+  Future<void> _confirmClearRecents() async {
+    final visible = widget.recents.where((entry) => !entry.hidden).length;
+    if (visible == 0) return;
+    final favorites = widget.recents.where((entry) => entry.starred).length;
+    final bookmarks = widget.recents.fold<int>(
+      0,
+      (sum, entry) => sum + entry.bookmarks.length,
+    );
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: c.surface,
+        title: Text(
+          '清空最近阅读？',
+          style: T.ui16.copyWith(
+            fontWeight: FontWeight.w600,
+            color: c.text,
+          ),
+        ),
+        content: Text(
+          '将从「最近阅读」隐藏 $visible 篇文档。\n'
+          '收藏（$favorites 篇）、书签（$bookmarks 个）和阅读进度仍保留在本机记录中，原文件不会被删除或修改。\n'
+          '仅隐藏的记录仍可能包含文件路径，此操作不会清除全部本地记录。',
+          style: T.ui13.copyWith(color: c.text, height: 1.5),
+        ),
+        actions: [
+          TextButton(
+            key: const Key('clear-recents-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('clear-recents-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('清空'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    widget.onClearRecent?.call();
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          favorites > 0 || bookmarks > 0
+              ? '已清空最近阅读，收藏和书签仍保留'
+              : '已清空最近阅读',
+        ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
   }
 
   Future<void> _forget(RecentEntry doc) async {

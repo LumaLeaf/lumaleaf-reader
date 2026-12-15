@@ -102,4 +102,55 @@ void main() {
     );
     service.dispose();
   });
+
+  test(
+    'a retried poll after an error never re-emits an already delivered id',
+    () async {
+      var calls = 0;
+      final channel = const MethodChannel(WindowsOpenQueueService.channelName);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls++;
+            if (calls == 2) {
+              throw PlatformException(code: 'not_ready');
+            }
+            if (calls == 1 || calls == 3) {
+              return [
+                {
+                  'id': 'retry-1',
+                  'paths': [r'C:\Docs\one.pdf'],
+                },
+              ];
+            }
+            if (calls == 4) {
+              return [
+                {
+                  'id': 'retry-2',
+                  'paths': [r'C:\Docs\two.pdf'],
+                },
+              ];
+            }
+            return <dynamic>[];
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, null),
+      );
+      final service = WindowsOpenQueueService(
+        pollInterval: const Duration(milliseconds: 80),
+      );
+      final batches = <List<ExternalOpenRequest>>[];
+      final subscription = service.requests.listen(batches.add);
+      addTearDown(subscription.cancel);
+      service.start();
+      await Future<void>.delayed(const Duration(milliseconds: 650));
+      final ids = batches
+          .expand((batch) => batch)
+          .map((request) => request.id)
+          .toList();
+      expect(ids, ['retry-1', 'retry-2']);
+      expect(calls, greaterThanOrEqualTo(4));
+      service.dispose();
+    },
+  );
 }

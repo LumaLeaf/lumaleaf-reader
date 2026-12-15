@@ -9,6 +9,7 @@ import 'platform/printing/print_contract.dart';
 import 'platform/printing/windows_print_service.dart';
 import 'platform/windows_open_queue.dart';
 import 'reader/launch_arguments.dart';
+import 'reader/file_operations.dart';
 import 'reader/reader_screen.dart';
 import 'reader/window_geometry.dart';
 
@@ -116,6 +117,8 @@ class ReaderApp extends StatelessWidget {
     this.initialPage = 0,
     this.printService,
     this.windowOpenQueue,
+    this.fileService = const LocalDocumentFileService(),
+    this.pickPdfFile,
   });
 
   final List<String> initialPaths;
@@ -129,6 +132,8 @@ class ReaderApp extends StatelessWidget {
   final int initialPage;
   final PrintService? printService;
   final WindowOpenQueueService? windowOpenQueue;
+  final DocumentFileService fileService;
+  final Future<String?> Function()? pickPdfFile;
 
   @override
   Widget build(BuildContext context) {
@@ -153,6 +158,8 @@ class ReaderApp extends StatelessWidget {
         initialPage: initialPage,
         printService: printService,
         windowOpenQueue: windowOpenQueue,
+        fileService: fileService,
+        pickPdfFile: pickPdfFile,
       ),
     );
   }
