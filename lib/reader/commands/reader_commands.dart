@@ -8,6 +8,7 @@ import 'command.dart';
 abstract interface class ReaderCommandHost {
   void openDocumentDialog();
   void openDocumentProperties();
+  void openPrintPreview();
   void focusFind();
   void findNext({bool reverse = false});
   void promptPageJump();
@@ -69,6 +70,19 @@ CommandRegistry buildReaderCommands(ReaderCommandHost host) {
       enabled: (_) => true,
       allowWhileEditing: true,
       execute: host.openDocumentProperties,
+    ),
+    ReaderCommand(
+      id: 'print',
+      group: CommandGroup.file,
+      title: '打印…',
+      englishTitle: 'Print',
+      aliases: const ['print', '打印', '预览', '打印预览'],
+      scopes: _readerOnly,
+      shortcuts: [ctrl(LogicalKeyboardKey.keyP)],
+      visible: (state) => _readerDocument(state) && state.prints,
+      enabled: (_) => true,
+      allowWhileEditing: true,
+      execute: host.openPrintPreview,
     ),
     ReaderCommand(
       id: 'find',

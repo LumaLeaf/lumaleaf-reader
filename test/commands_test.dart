@@ -16,6 +16,9 @@ class _FakeHost implements ReaderCommandHost {
   void openDocumentProperties() => calls.add('properties');
 
   @override
+  void openPrintPreview() => calls.add('print');
+
+  @override
   void focusFind() => calls.add('find');
 
   @override
@@ -141,6 +144,22 @@ void main() {
           .map((command) => command.id),
       containsAll(['open', 'find', 'help', 'close_tab']),
     );
+  });
+
+  test('print is visible only when a print service is attached', () {
+    final print = registry.byId('print')!;
+    expect(print.visible(_reader), isFalse);
+    const withPrint = CommandAvailability(
+      surface: CommandSurface.reader,
+      hasDocument: true,
+      prints: true,
+      pageCount: 3,
+      currentPage: 0,
+    );
+    expect(print.visible(withPrint), isTrue);
+    expect(print.shortcutLabel, 'Ctrl+P');
+    print.execute();
+    expect(host.calls, ['print']);
   });
 
   test('page boundary commands are disabled with an actionable reason', () {

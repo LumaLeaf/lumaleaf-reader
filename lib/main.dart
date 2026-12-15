@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:window_manager/window_manager.dart';
 
+import 'platform/printing/print_contract.dart';
 import 'reader/launch_arguments.dart';
 import 'reader/reader_screen.dart';
 
@@ -52,6 +53,7 @@ class ReaderApp extends StatelessWidget {
     this.initialSingle = false,
     this.initialPaper = false,
     this.initialPage = 0,
+    this.printService,
   });
 
   final List<String> initialPaths;
@@ -63,6 +65,7 @@ class ReaderApp extends StatelessWidget {
   final bool initialSingle;
   final bool initialPaper;
   final int initialPage;
+  final PrintService? printService;
 
   @override
   Widget build(BuildContext context) {
@@ -85,6 +88,7 @@ class ReaderApp extends StatelessWidget {
         initialSingle: initialSingle,
         initialPaper: initialPaper,
         initialPage: initialPage,
+        printService: printService,
       ),
     );
   }

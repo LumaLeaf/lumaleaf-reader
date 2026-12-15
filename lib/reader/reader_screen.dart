@@ -11,6 +11,7 @@ import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:lumaleaf_shell/shell.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../platform/printing/print_contract.dart';
 import 'appearance.dart';
 import 'commands/command.dart';
 import 'commands/reader_commands.dart';
@@ -18,6 +19,7 @@ import 'commands/shortcut_dialog.dart';
 import 'file_version.dart';
 import 'paper_view.dart';
 import 'page_raster_cache.dart';
+import 'printing/print_preview_dialog.dart';
 import 'properties/document_properties_dialog.dart';
 import 'reader_controller.dart';
 import 'reader_input.dart';
@@ -155,6 +157,7 @@ class ReaderScreen extends StatefulWidget {
     this.initialSingle = false,
     this.initialPaper = false,
     this.initialPage = 0,
+    this.printService,
   });
 
   final List<String> initialPaths;
@@ -166,6 +169,7 @@ class ReaderScreen extends StatefulWidget {
   final bool initialSingle;
   final bool initialPaper;
   final int initialPage;
+  final PrintService? printService;
 
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
@@ -195,6 +199,7 @@ class _ReaderScreenState extends State<ReaderScreen>
   CommandShortcut? _heldShortcut;
   bool _showingShortcuts = false;
   bool _showingProperties = false;
+  bool _showingPrint = false;
   late bool _zen = widget.initialZen;
   bool get _dark => _appearance.dark;
   InkColors get _colors => _appearance.colors;
@@ -684,6 +689,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     return CommandAvailability(
       surface: tab == null ? CommandSurface.home : CommandSurface.reader,
       hasDocument: tab?.controller.hasDocument ?? false,
+      prints: widget.printService != null,
       searching: tab?.searching ?? false,
       zen: _zen,
       paper: tab?.paper ?? false,
@@ -734,6 +740,34 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void openDocumentProperties() => unawaited(_openDocumentProperties());
+
+  @override
+  void openPrintPreview() => unawaited(_openPrintPreview());
+
+  Future<void> _openPrintPreview() async {
+    final service = widget.printService;
+    final tab = _tab;
+    if (service == null || tab == null || _showingPrint) return;
+    if (!tab.controller.hasDocument) return;
+    final session = tab.controller.acquireSession();
+    if (session == null) return;
+    _showingPrint = true;
+    unawaited(tab.controller.probeExternalFile(force: true));
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => PrintPreviewDialog(
+          service: service,
+          session: session,
+          currentPage: tab.controller.page,
+          colors: _colors,
+        ),
+      );
+    } finally {
+      _showingPrint = false;
+    }
+  }
 
   Future<void> _openDocumentProperties() async {
     if (_showingProperties) return;

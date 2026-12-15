@@ -10,6 +10,7 @@ class CommandAvailability {
   const CommandAvailability({
     required this.surface,
     this.hasDocument = false,
+    this.prints = false,
     this.searching = false,
     this.zen = false,
     this.paper = false,
@@ -23,6 +24,7 @@ class CommandAvailability {
 
   final CommandSurface surface;
   final bool hasDocument;
+  final bool prints;
   final bool searching;
   final bool zen;
   final bool paper;
