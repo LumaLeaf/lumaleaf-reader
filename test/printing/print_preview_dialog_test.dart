@@ -410,6 +410,7 @@ void main() {
       expect(service.startJobCalls, 1);
       expect(service.jobs.single.failed, isTrue);
       expect(find.textContaining('打印失败'), findsOneWidget);
+      expect(find.textContaining('文档第 2 页'), findsOneWidget);
       expect(find.textContaining('已提交 1 / 3 页'), findsOneWidget);
       expect(find.byKey(const Key('print-close')), findsOneWidget);
       final retry = tester.widget<FilledButton>(
@@ -419,6 +420,46 @@ void main() {
       expect(find.byKey(const Key('print-button')), findsNothing);
       await tester.tap(find.byKey(const Key('print-close')));
       await _settle(tester);
+    },
+  );
+
+  testWidgets(
+    'P05 canceling while later pages are preparing stops the job and keeps the prefix',
+    (tester) async {
+      final source = _FakeSource(pageCount: 3);
+      final session =
+          await tester.runAsync(() => _session(source)) as DocumentSession;
+      final service = _service(pageDelay: const Duration(milliseconds: 80));
+      await _openDialog(tester, service: service, session: session);
+      await tester.tap(find.byKey(const Key('print-button')));
+      await tester.pump();
+
+      var ready = false;
+      for (var turn = 0; turn < 80; turn++) {
+        await tester.pump(const Duration(milliseconds: 10));
+        if (service.jobs.isNotEmpty &&
+            service.jobs.single.pages.length == 1 &&
+            find.byKey(const Key('print-cancel-job')).evaluate().isNotEmpty) {
+          ready = true;
+          break;
+        }
+      }
+      expect(ready, isTrue, reason: 'the job should be between page 1 and 2');
+      await tester.tap(find.byKey(const Key('print-cancel-job')));
+      await tester.pump();
+      for (var turn = 0; turn < 40; turn++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (find.textContaining('已取消打印').evaluate().isNotEmpty) break;
+      }
+      expect(service.startJobCalls, 1);
+      expect(service.jobs.single.canceled, isTrue);
+      expect(service.jobs.single.pages, hasLength(1));
+      expect(find.textContaining('已取消打印'), findsOneWidget);
+      expect(find.textContaining('已提交 1 / 3 页'), findsOneWidget);
+      expect(find.byKey(const Key('print-button')), findsNothing);
+      await tester.tap(find.byKey(const Key('print-close')));
+      await _settle(tester);
+      expect(service.startJobCalls, 1);
     },
   );
 
