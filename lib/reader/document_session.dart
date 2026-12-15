@@ -9,7 +9,13 @@ import 'mock_source.dart';
 /// and preview code can acquire additional leases so a reload never releases a
 /// snapshot that a print job still reads.
 class DocumentSession {
-  DocumentSession._(this.id, this._source, this.info, this._firstPage)
+  DocumentSession._(
+    this.id,
+    this._source,
+    this.info,
+    this._firstPage,
+    this.printPermissionKnown,
+  )
     : _pageInfos = {0: _firstPage};
 
   /// Opens [path] on [source]. On failure the source is closed and the error is
@@ -18,11 +24,12 @@ class DocumentSession {
     DocumentSource source,
     String path, {
     required int id,
+    bool printPermissionKnown = false,
   }) async {
     try {
       final info = await source.open(path);
       final first = await source.pageInfo(0);
-      return DocumentSession._(id, source, info, first);
+      return DocumentSession._(id, source, info, first, printPermissionKnown);
     } catch (_) {
       await source.close();
       rethrow;
@@ -33,6 +40,10 @@ class DocumentSession {
   final DocumentSource _source;
   final DocumentInfo info;
   final PageInfo _firstPage;
+  /// Whether the source can vouch for effective print permission (unlocked,
+  /// not print-disabled, and within any restricted-quality limits). The
+  /// locked SDK has no such result yet, so real documents stay unknown.
+  final bool printPermissionKnown;
   final Map<int, PageInfo> _pageInfos;
   int _leases = 1; // one lease belongs to the controller while it is current
   bool _closing = false;

@@ -120,6 +120,7 @@ class PrintPlan {
     required this.scaleMode,
     this.documentSessionId,
     this.title = 'LumaLeaf Reader',
+    this.printPermissionKnown = false,
   });
 
   final String printerId;
@@ -131,6 +132,11 @@ class PrintPlan {
   final PrintScaleMode scaleMode;
   final int? documentSessionId;
   final String title;
+
+  /// Document-level print permission snapshot. The SDK cannot establish this
+  /// for real documents yet, so plans built from an opened document keep it
+  /// false and the Windows service refuses real output.
+  final bool printPermissionKnown;
 }
 
 class PrintPageData {

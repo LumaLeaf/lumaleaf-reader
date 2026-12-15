@@ -298,9 +298,45 @@ void main() {
       expect(plan.documentSessionId, 7);
       expect(plan.duplex, isTrue);
       expect(plan.color, isFalse);
+      expect(plan.printPermissionKnown, isFalse);
       expect(source.asked, [2, 4, 16]);
     },
   );
+
+  test('plan carries the document session print permission snapshot', () async {
+    final source = _PageSource(3);
+    final unknown = await DocumentSession.open(source, 'x', id: 11);
+    addTearDown(() async => unknown.release());
+    final unknownPlan = await buildPrintPlan(
+      session: unknown,
+      capabilities: _caps(),
+      documentPages: const [0],
+      scaleMode: PrintScaleMode.fit,
+      copies: 1,
+      duplex: false,
+      color: false,
+    );
+    expect(unknownPlan.plan!.printPermissionKnown, isFalse);
+
+    final knownSource = _PageSource(3);
+    final known = await DocumentSession.open(
+      knownSource,
+      'x',
+      id: 12,
+      printPermissionKnown: true,
+    );
+    addTearDown(() async => known.release());
+    final knownPlan = await buildPrintPlan(
+      session: known,
+      capabilities: _caps(),
+      documentPages: const [0],
+      scaleMode: PrintScaleMode.fit,
+      copies: 1,
+      duplex: false,
+      color: false,
+    );
+    expect(knownPlan.plan!.printPermissionKnown, isTrue);
+  });
 
   test(
     'plan build names the failing page and reports actual-size overflow',

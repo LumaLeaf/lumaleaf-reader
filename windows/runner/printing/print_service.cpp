@@ -1,12 +1,19 @@
 #include "print_service.h"
 
+#include "print_job.h"
+
 #include <flutter/standard_method_codec.h>
 #include <windows.h>
 #include <winspool.h>
 
 #include <algorithm>
 #include <atomic>
+#include <climits>
 #include <cstdint>
+#include <iterator>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
@@ -43,7 +50,31 @@ struct CapabilityData {
   bool print_permission_known = false;
   double option_width_mm = 0;
   double option_height_mm = 0;
+  std::vector<uint8_t> devmode;
+  int offset_x = 0;
+  int offset_y = 0;
+  int printable_width = 0;
+  int printable_height = 0;
 };
+
+struct StoredConfiguration {
+  std::wstring version;
+  std::wstring printer_id;
+  std::vector<uint8_t> devmode;
+  int offset_x = 0;
+  int offset_y = 0;
+  int printable_width = 0;
+  int printable_height = 0;
+  int dpi_x = 0;
+  int dpi_y = 0;
+  bool landscape = false;
+};
+
+std::mutex g_state_mutex;
+std::map<std::wstring, StoredConfiguration> g_configurations;
+std::map<std::string, std::shared_ptr<PrintJob>> g_jobs;
+std::atomic<uint64_t> g_job_sequence{0};
+constexpr size_t kMaxActiveJobs = 16;
 
 std::wstring Utf16FromUtf8(const std::string& text) {
   if (text.empty()) return std::wstring();
@@ -230,6 +261,13 @@ bool QueryCapabilities(const std::wstring& printer_id, bool landscape,
   data->print_permission_known = false;
   data->option_width_mm = data->paper_width_mm;
   data->option_height_mm = data->paper_height_mm;
+  if (have_devmode && devmode != nullptr) {
+    data->devmode = effective_devmode;
+  }
+  data->offset_x = offset_x;
+  data->offset_y = offset_y;
+  data->printable_width = printable_width;
+  data->printable_height = printable_height;
   return true;
 }
 
@@ -252,6 +290,138 @@ bool BoolArg(const flutter::EncodableMap& map, const char* key) {
   if (found == map.end()) return false;
   if (const auto* value = std::get_if<bool>(&found->second)) return *value;
   return false;
+}
+
+bool IntArg(const flutter::EncodableMap& map, const char* key, int* value) {
+  const auto found = map.find(flutter::EncodableValue(key));
+  if (found == map.end()) return false;
+  if (const auto* number = std::get_if<int32_t>(&found->second)) {
+    *value = *number;
+    return true;
+  }
+  if (const auto* number = std::get_if<int64_t>(&found->second)) {
+    if (*number < INT32_MIN || *number > INT32_MAX) return false;
+    *value = static_cast<int>(*number);
+    return true;
+  }
+  return false;
+}
+
+bool ParsePlacements(const flutter::EncodableMap& arguments,
+                     std::vector<PrintPagePlacement>* placements) {
+  const auto found = arguments.find(flutter::EncodableValue("placements"));
+  if (found == arguments.end()) return false;
+  const auto* list = std::get_if<flutter::EncodableList>(&found->second);
+  if (list == nullptr || list->size() > 10000) return false;
+  placements->clear();
+  placements->reserve(list->size());
+  for (const auto& item : *list) {
+    const auto* map = std::get_if<flutter::EncodableMap>(&item);
+    if (map == nullptr) return false;
+    PrintPagePlacement placement;
+    if (!IntArg(*map, "placementIndex", &placement.placement_index) ||
+        !IntArg(*map, "xPx", &placement.x_px) ||
+        !IntArg(*map, "yPx", &placement.y_px) ||
+        !IntArg(*map, "widthPx", &placement.width_px) ||
+        !IntArg(*map, "heightPx", &placement.height_px)) {
+      return false;
+    }
+    placements->push_back(placement);
+  }
+  return true;
+}
+
+bool IsSyntheticVirtualPrinter(const std::wstring& name) {
+  HANDLE printer = nullptr;
+  if (!::OpenPrinterW(const_cast<LPWSTR>(name.c_str()), &printer, nullptr)) {
+    return false;
+  }
+  DWORD needed = 0;
+  ::GetPrinterW(printer, 2, nullptr, 0, &needed);
+  if (needed == 0 || needed > 1024 * 1024) {
+    ::ClosePrinter(printer);
+    return false;
+  }
+  std::vector<BYTE> buffer(needed);
+  const BOOL read =
+      ::GetPrinterW(printer, 2, buffer.data(), needed, &needed);
+  ::ClosePrinter(printer);
+  if (!read) return false;
+  const auto* info =
+      reinterpret_cast<const PRINTER_INFO_2W*>(buffer.data());
+  if (info->pDriverName == nullptr || info->pPortName == nullptr) return false;
+  const bool driver =
+      ::CompareStringOrdinal(info->pDriverName, -1, L"Microsoft Print To PDF",
+                             -1, TRUE) == CSTR_EQUAL;
+  const bool port = ::CompareStringOrdinal(info->pPortName, -1, L"PORTPROMPT:",
+                                          -1, TRUE) == CSTR_EQUAL;
+  const bool shared = (info->Attributes & PRINTER_ATTRIBUTE_SHARED) != 0;
+  return driver && port && !shared;
+}
+
+bool IsSyntheticOutputPath(const std::wstring& path) {
+  if (path.empty() || path.size() > 32000) return false;
+  wchar_t full[32768];
+  const DWORD length = ::GetFullPathNameW(
+      path.c_str(), static_cast<DWORD>(std::size(full)), full, nullptr);
+  if (length == 0 || length >= std::size(full)) return false;
+  std::wstring normalized(full, length);
+  if (normalized.find(L':', 2) != std::wstring::npos) return false;
+  const auto slash = normalized.find_last_of(L"\\/");
+  if (slash == std::wstring::npos || slash == 0) return false;
+  const std::wstring extension = normalized.substr(slash);
+  if (extension.size() < 4 ||
+      ::CompareStringOrdinal(extension.c_str() + extension.size() - 4, 4,
+                             L".pdf", 4, TRUE) != CSTR_EQUAL) {
+    return false;
+  }
+  const DWORD attributes = ::GetFileAttributesW(normalized.c_str());
+  if (attributes != INVALID_FILE_ATTRIBUTES) return false;
+  const std::wstring parent = normalized.substr(0, slash);
+  const DWORD parent_attributes = ::GetFileAttributesW(parent.c_str());
+  if (parent_attributes == INVALID_FILE_ATTRIBUTES ||
+      (parent_attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+    return false;
+  }
+  wchar_t temp[32768];
+  const DWORD temp_length =
+      ::GetTempPathW(static_cast<DWORD>(std::size(temp)), temp);
+  if (temp_length == 0 || temp_length >= std::size(temp)) return false;
+  wchar_t temp_full[32768];
+  const DWORD temp_full_length = ::GetFullPathNameW(
+      temp, static_cast<DWORD>(std::size(temp_full)), temp_full, nullptr);
+  if (temp_full_length == 0 || temp_full_length >= std::size(temp_full)) {
+    return false;
+  }
+  std::wstring temp_root(temp_full, temp_full_length);
+  if (!temp_root.empty() && temp_root.back() != L'\\' &&
+      temp_root.back() != L'/') {
+    temp_root.push_back(L'\\');
+  }
+  if (normalized.size() <= temp_root.size()) return false;
+  return ::CompareStringOrdinal(normalized.c_str(),
+                                static_cast<int>(temp_root.size()),
+                                temp_root.c_str(),
+                                static_cast<int>(temp_root.size()), TRUE) ==
+         CSTR_EQUAL;
+}
+
+const char* StateName(PrintJobState state) {
+  switch (state) {
+    case PrintJobState::kStarting:
+      return "starting";
+    case PrintJobState::kReady:
+      return "ready";
+    case PrintJobState::kPrinting:
+      return "printing";
+    case PrintJobState::kCommitted:
+      return "committed";
+    case PrintJobState::kCanceled:
+      return "canceled";
+    case PrintJobState::kFailed:
+      return "failed";
+  }
+  return "failed";
 }
 
 flutter::EncodableValue ListPrintersResult() {
@@ -351,8 +521,152 @@ bool QueryResult(const flutter::EncodableMap& arguments,
   papers.emplace_back(flutter::EncodableValue(std::move(paper)));
   map[flutter::EncodableValue("paperOptions")] =
       flutter::EncodableValue(std::move(papers));
+  {
+    StoredConfiguration configuration;
+    configuration.version = data.configuration_version;
+    configuration.printer_id = data.printer_id;
+    configuration.devmode = data.devmode;
+    configuration.offset_x = data.offset_x;
+    configuration.offset_y = data.offset_y;
+    configuration.printable_width = data.printable_width;
+    configuration.printable_height = data.printable_height;
+    configuration.dpi_x = static_cast<int>(data.dpi_x);
+    configuration.dpi_y = static_cast<int>(data.dpi_y);
+    configuration.landscape = data.landscape;
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    g_configurations[printer_id] = std::move(configuration);
+  }
   *value = flutter::EncodableValue(std::move(map));
   return true;
+}
+
+std::shared_ptr<PrintJob> FindJob(const std::string& id) {
+  std::lock_guard<std::mutex> lock(g_state_mutex);
+  const auto found = g_jobs.find(id);
+  if (found == g_jobs.end()) return nullptr;
+  return found->second;
+}
+
+bool StartJobResult(const flutter::EncodableMap& arguments,
+                    flutter::EncodableValue* value, std::string* error_code,
+                    std::string* error_message) {
+  const std::wstring printer =
+      Utf16FromUtf8(StringArg(arguments, "printerId"));
+  const std::wstring version =
+      Utf16FromUtf8(StringArg(arguments, "configurationVersion"));
+  if (printer.empty() || version.empty()) {
+    *error_code = "print_invalid";
+    *error_message = "invalid print job";
+    return false;
+  }
+  std::vector<PrintPagePlacement> placements;
+  if (!ParsePlacements(arguments, &placements)) {
+    *error_code = "print_invalid";
+    *error_message = "invalid placements";
+    return false;
+  }
+  int copies = 1;
+  if (arguments.find(flutter::EncodableValue("copies")) != arguments.end() &&
+      !IntArg(arguments, "copies", &copies)) {
+    *error_code = "print_invalid";
+    *error_message = "invalid copies";
+    return false;
+  }
+  const std::string output_utf8 = StringArg(arguments, "syntheticOutputPath");
+  const std::wstring output_path = Utf16FromUtf8(output_utf8);
+  if (!output_utf8.empty() && output_path.empty()) {
+    *error_code = "print_test_device";
+    *error_message = "invalid synthetic output path";
+    return false;
+  }
+  if (!output_path.empty()) {
+#ifdef LUMALEAF_PRINT_TEST
+    if (!IsSyntheticVirtualPrinter(printer) ||
+        !IsSyntheticOutputPath(output_path)) {
+      *error_code = "print_test_device";
+      *error_message = "synthetic device or output rejected";
+      return false;
+    }
+#else
+    *error_code = "print_test_device";
+    *error_message = "synthetic output unavailable";
+    return false;
+#endif
+  } else if (!BoolArg(arguments, "printPermissionKnown")) {
+    *error_code = "print_permission";
+    *error_message = "print permission unknown";
+    return false;
+  }
+
+  StoredConfiguration configuration;
+  {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    const auto found = g_configurations.find(printer);
+    if (found == g_configurations.end() ||
+        found->second.version != version) {
+      *error_code = "print_config";
+      *error_message = "printer configuration changed";
+      return false;
+    }
+    if (g_jobs.size() >= kMaxActiveJobs) {
+      *error_code = "print_busy";
+      *error_message = "too many print jobs";
+      return false;
+    }
+    configuration = found->second;
+  }
+
+  PrintJobOptions options;
+  options.printer_name = printer;
+  options.devmode = configuration.devmode;
+  options.output_path = output_path;
+  options.copies = copies;
+  options.physical_offset_x = configuration.offset_x;
+  options.physical_offset_y = configuration.offset_y;
+  options.printable_width = configuration.printable_width;
+  options.printable_height = configuration.printable_height;
+  options.placements = std::move(placements);
+  const std::string title = StringArg(arguments, "title");
+  if (!title.empty()) {
+    const std::wstring wide_title = Utf16FromUtf8(title);
+    if (!wide_title.empty()) options.document_title = wide_title;
+  }
+
+  std::wstring job_error;
+  auto job = PrintJob::Start(std::move(options), &job_error);
+  if (!job) {
+    *error_code = "print_invalid";
+    *error_message = Utf16ToUtf8(job_error);
+    if (error_message->empty()) *error_message = "print job rejected";
+    return false;
+  }
+  const std::string id =
+      "job-" + std::to_string(++g_job_sequence);
+  {
+    std::lock_guard<std::mutex> lock(g_state_mutex);
+    g_jobs[id] = job;
+  }
+  *value = flutter::EncodableValue(id);
+  return true;
+}
+
+flutter::EncodableValue StatusMap(const PrintJobStatus& status) {
+  flutter::EncodableMap map;
+  map[flutter::EncodableValue("state")] =
+      flutter::EncodableValue(StateName(status.state));
+  map[flutter::EncodableValue("placementsSubmitted")] =
+      flutter::EncodableValue(status.placements_submitted);
+  map[flutter::EncodableValue("printedPages")] =
+      flutter::EncodableValue(status.printed_pages);
+  map[flutter::EncodableValue("lastPlacement")] =
+      flutter::EncodableValue(status.last_placement);
+  map[flutter::EncodableValue("failedPlacement")] =
+      flutter::EncodableValue(status.failed_placement);
+  map[flutter::EncodableValue("cancelRequested")] =
+      flutter::EncodableValue(status.cancel_requested);
+  map[flutter::EncodableValue("error")] =
+      flutter::EncodableValue(Utf16ToUtf8(status.error));
+  return flutter::EncodableValue(std::move(map));
 }
 
 }  // namespace
@@ -379,6 +693,96 @@ std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateChannel(
             return;
           }
           result->Success(value);
+          return;
+        }
+        if (call.method_name() == "startJob") {
+          const flutter::EncodableMap* arguments = Arguments(call);
+          flutter::EncodableValue value;
+          std::string code;
+          std::string message;
+          if (arguments == nullptr ||
+              !StartJobResult(*arguments, &value, &code, &message)) {
+            result->Error(code.empty() ? "print_backend" : code,
+                          message.empty() ? "printer unavailable" : message);
+            return;
+          }
+          result->Success(value);
+          return;
+        }
+        if (call.method_name() == "jobStatus") {
+          const flutter::EncodableMap* arguments = Arguments(call);
+          if (arguments == nullptr) {
+            result->Error("print_invalid", "invalid job status request");
+            return;
+          }
+          const auto job = FindJob(StringArg(*arguments, "jobId"));
+          if (job == nullptr) {
+            result->Error("print_job_missing", "print job not found");
+            return;
+          }
+          result->Success(StatusMap(job->Status()));
+          return;
+        }
+        if (call.method_name() == "addPage") {
+          const flutter::EncodableMap* arguments = Arguments(call);
+          if (arguments == nullptr) {
+            result->Error("print_invalid", "invalid page request");
+            return;
+          }
+          const auto job = FindJob(StringArg(*arguments, "jobId"));
+          if (job == nullptr) {
+            result->Error("print_job_missing", "print job not found");
+            return;
+          }
+          int placement = 0;
+          int width = 0;
+          int height = 0;
+          const auto bytes_it =
+              arguments->find(flutter::EncodableValue("rgba"));
+          const auto* bytes =
+              bytes_it == arguments->end()
+                  ? nullptr
+                  : std::get_if<std::vector<uint8_t>>(&bytes_it->second);
+          if (bytes == nullptr ||
+              !IntArg(*arguments, "placementIndex", &placement) ||
+              !IntArg(*arguments, "widthPx", &width) ||
+              !IntArg(*arguments, "heightPx", &height)) {
+            result->Error("print_invalid", "invalid page data");
+            return;
+          }
+          std::wstring error;
+          if (!job->EnqueuePage(placement, width, height, bytes->data(),
+                                bytes->size(), &error)) {
+            result->Error("print_page", Utf16ToUtf8(error));
+            return;
+          }
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "commitJob" ||
+            call.method_name() == "cancelJob" ||
+            call.method_name() == "disposeJob") {
+          const flutter::EncodableMap* arguments = Arguments(call);
+          if (arguments == nullptr) {
+            result->Error("print_invalid", "invalid job request");
+            return;
+          }
+          const std::string id = StringArg(*arguments, "jobId");
+          const auto job = FindJob(id);
+          if (job == nullptr) {
+            result->Error("print_job_missing", "print job not found");
+            return;
+          }
+          if (call.method_name() == "commitJob") {
+            job->RequestCommit();
+          } else if (call.method_name() == "cancelJob") {
+            job->RequestCancel();
+          } else {
+            job->RequestCancel();
+            std::lock_guard<std::mutex> lock(g_state_mutex);
+            g_jobs.erase(id);
+          }
+          result->Success();
           return;
         }
         result->NotImplemented();

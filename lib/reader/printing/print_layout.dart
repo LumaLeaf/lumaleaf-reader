@@ -251,6 +251,7 @@ Future<PrintPlanBuildResult> buildPrintPlan({
       color: color,
       scaleMode: scaleMode,
       documentSessionId: session.id,
+      printPermissionKnown: session.printPermissionKnown,
     ),
     List.unmodifiable(overflowPages),
   );

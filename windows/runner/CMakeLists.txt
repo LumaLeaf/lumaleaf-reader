@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
   "main.cpp"
   "pdf_association.cpp"
+  "printing/print_job.cpp"
   "printing/print_service.cpp"
   "window_open_queue.cpp"
   "utils.cpp"
@@ -32,6 +33,12 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "FLUTTER_VERSION_BUILD=${FLUTT
 
 # Disable Windows macros that collide with C++ standard library functions.
 target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
+
+# Synthetic print jobs are compiled only into explicitly marked test builds.
+# Normal Reader builds keep real output gated on verified document permission.
+if(DEFINED ENV{LUMALEAF_PRINT_TEST} AND "$ENV{LUMALEAF_PRINT_TEST}" STREQUAL "ON")
+  target_compile_definitions(${BINARY_NAME} PRIVATE "LUMALEAF_PRINT_TEST")
+endif()
 
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
