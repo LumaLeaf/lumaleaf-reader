@@ -28,6 +28,9 @@ class _FakeHost implements ReaderCommandHost {
   void revealDocument() => calls.add('reveal');
 
   @override
+  void reopenClosedTab() => calls.add('reopen');
+
+  @override
   void focusFind() => calls.add('find');
 
   @override
@@ -181,6 +184,22 @@ void main() {
     registry.byId('copy_path')!.execute();
     registry.byId('reveal_file')!.execute();
     expect(host.calls, ['copy_name', 'copy_path', 'reveal']);
+  });
+
+  test('reopen closed tab appears only with undo history', () {
+    final reopen = registry.byId('reopen_closed')!;
+    expect(reopen.visible(_reader), isFalse);
+    const withHistory = CommandAvailability(
+      surface: CommandSurface.reader,
+      hasDocument: true,
+      canReopen: true,
+      pageCount: 3,
+      currentPage: 0,
+    );
+    expect(reopen.visible(withHistory), isTrue);
+    expect(reopen.shortcutLabel, 'Ctrl+Shift+T');
+    reopen.execute();
+    expect(host.calls, ['reopen']);
   });
 
   test('page boundary commands are disabled with an actionable reason', () {

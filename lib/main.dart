@@ -2,24 +2,81 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
+import 'package:screen_retriever/screen_retriever.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'platform/printing/print_contract.dart';
 import 'reader/launch_arguments.dart';
 import 'reader/reader_screen.dart';
+import 'reader/window_geometry.dart';
+
+Future<WindowPlan> _windowPlan() async {
+  const defaultSize = Size(1280, 820);
+  const minimumSize = Size(900, 600);
+  WindowGeometry? saved;
+  Rect? primaryArea;
+  final areas = <Rect>[];
+  try {
+    saved = await WindowGeometryStore.load();
+    final primary = await screenRetriever.getPrimaryDisplay();
+    primaryArea = _visibleDisplayArea(primary);
+    if (primaryArea != null) {
+      for (final display in await screenRetriever.getAllDisplays()) {
+        final area = _visibleDisplayArea(display);
+        if (area != null) areas.add(area);
+      }
+    }
+  } catch (_) {
+    // Missing window plugins in a test or a managed desktop fall back to the
+    // original centered default window.
+  }
+  if (primaryArea == null) {
+    return WindowPlan(
+      bounds: const Rect.fromLTWH(0, 0, 1280, 820),
+      maximized: false,
+      center: true,
+      minimumSize: minimumSize,
+    );
+  }
+  return planWindowStart(
+    saved: saved,
+    displayAreas: areas,
+    primaryArea: primaryArea,
+    defaultSize: defaultSize,
+    minimumSize: minimumSize,
+  );
+}
+
+Rect? _visibleDisplayArea(Display display) {
+  final size = display.visibleSize ?? display.size;
+  if (size.width <= 0 || size.height <= 0) return null;
+  final position = display.visiblePosition ?? Offset.zero;
+  return Rect.fromLTWH(position.dx, position.dy, size.width, size.height);
+}
 
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isWindows) {
     await windowManager.ensureInitialized();
-    const options = WindowOptions(
-      size: Size(1280, 820),
-      minimumSize: Size(900, 600),
-      center: true,
+    final plan = await _windowPlan();
+    final options = WindowOptions(
+      size: plan.bounds.size,
+      minimumSize: plan.minimumSize,
+      center: plan.center,
       titleBarStyle: TitleBarStyle.hidden,
     );
     await windowManager.waitUntilReadyToShow(options, () async {
+      if (!plan.center) {
+        try {
+          await windowManager.setBounds(plan.bounds);
+        } catch (_) {}
+      }
       await windowManager.show();
+      if (plan.maximized) {
+        try {
+          await windowManager.maximize();
+        } catch (_) {}
+      }
       await windowManager.focus();
     });
   }

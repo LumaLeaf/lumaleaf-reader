@@ -13,6 +13,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../platform/printing/print_contract.dart';
 import 'appearance.dart';
+import 'closed_tabs.dart';
 import 'commands/command.dart';
 import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
@@ -31,6 +32,7 @@ import 'reader_page.dart';
 import 'reader_sidebar.dart';
 import 'relocate.dart';
 import 'update_dialog.dart';
+import 'window_geometry.dart';
 
 Future<List<String>> pickPdfs() async {
   const group = XTypeGroup(label: 'PDF', extensions: <String>['pdf']);
@@ -186,10 +188,11 @@ class ReaderScreen extends StatefulWidget {
 }
 
 class _ReaderScreenState extends State<ReaderScreen>
-    with WidgetsBindingObserver
+    with WidgetsBindingObserver, WindowListener
     implements ReaderCommandHost {
   final _tabs = <ReaderTabState>[];
   final _files = const LocalDocumentFileService();
+  final _closedTabs = ClosedTabHistory();
   int _active = 0;
 
   List<RecentEntry> _recents = const [];
@@ -213,6 +216,9 @@ class _ReaderScreenState extends State<ReaderScreen>
   bool _showingProperties = false;
   bool _showingPrint = false;
   bool _relocating = false;
+  bool _reopening = false;
+  Timer? _windowGeometryTimer;
+  WindowGeometry? _lastWindowGeometry;
   late bool _zen = widget.initialZen;
   bool get _dark => _appearance.dark;
   InkColors get _colors => _appearance.colors;
@@ -228,6 +234,10 @@ class _ReaderScreenState extends State<ReaderScreen>
     _sidebarTab = widget.initialTab == 1 ? 1 : 0;
     _commands = buildReaderCommands(this);
     _ready = _initialize();
+    if (Platform.isWindows) {
+      windowManager.addListener(this);
+      unawaited(_initWindowGeometry());
+    }
   }
 
   Future<void> _initialize() async {
@@ -399,6 +409,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     bool initial = false,
     bool keepFocusOnFailure = false,
     bool activate = true,
+    ClosedTab? restore,
   }) async {
     final key = OpenQueueBuilder.pathKey(path);
     _markVisible(path);
@@ -411,7 +422,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         if (activate) _select(existing);
         return true;
       }
-      _closeTab(existing);
+      _closeTab(existing, remember: false);
     }
     final previous = !activate || _home || _tabs.isEmpty
         ? null
@@ -419,15 +430,25 @@ class _ReaderScreenState extends State<ReaderScreen>
     final entry = _entry(path);
     _flushPosition();
     final tab = ReaderTabState(path)
-      ..zoomFactor = (entry?.zoom ?? 1.0).clamp(0.25, 4.0)
-      ..fitMode = entry?.manualZoom == true
+      ..zoomFactor = (restore?.zoomFactor ?? entry?.zoom ?? 1.0).clamp(
+        0.25,
+        4.0,
+      )
+      ..fitMode = restore != null
+          ? restore.manualZoom
+                ? FitMode.manual
+                : restore.fitPage
+                ? FitMode.page
+                : FitMode.width
+          : entry?.manualZoom == true
           ? FitMode.manual
           : entry?.fitPage == true
           ? FitMode.page
           : FitMode.width
-      ..rotation = initial && widget.initialRotate ? 90 : 0
-      ..singlePage = initial && widget.initialSingle
-      ..paper = initial && widget.initialPaper
+      ..rotation =
+          restore?.rotation ?? (initial && widget.initialRotate ? 90 : 0)
+      ..singlePage = restore?.singlePage ?? (initial && widget.initialSingle)
+      ..paper = restore?.paper ?? (initial && widget.initialPaper)
       ..query = initial ? widget.initialQuery ?? '' : '';
     tab.fileSize = _fileSizeLabel(tab);
     tab.controller.addListener(_onControllerChanged);
@@ -459,22 +480,31 @@ class _ReaderScreenState extends State<ReaderScreen>
       }
       return false;
     }
-    final target = initial && widget.initialPage > 0
+    final target = restore != null
+        ? restore.page
+        : initial && widget.initialPage > 0
         ? widget.initialPage - 1
         : entry?.page ?? 0;
     tab.controller.setPage(target.clamp(0, tab.controller.pageCount - 1));
-    if (!(initial && widget.initialPage > 0) &&
+    if (restore != null) {
+      if (restore.pageCount == tab.controller.pageCount &&
+          restore.page == tab.controller.page) {
+        tab.pageFraction = restore.pageFraction;
+      }
+    } else if (!(initial && widget.initialPage > 0) &&
         entry?.pageCount == tab.controller.pageCount) {
       tab.pageFraction = entry!.pageFraction;
     }
     tab.bookmarks.addAll(
-      (entry?.bookmarks ?? const <int>[]).where((v) => v >= 0),
+      (restore != null ? restore.bookmarks : entry?.bookmarks ?? const <int>[])
+          .where((v) => v >= 0),
     );
     tab.record(tab.controller.page);
     tab.searching = initial && (widget.initialTab == 2 || tab.query.isNotEmpty);
     tab.restore = true;
     if (activate && tab == _tab) _readerFocus.requestFocus();
     _persist(tab);
+    _closedTabs.removePath(path);
     setState(() {});
     return true;
   }
@@ -739,6 +769,7 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   void _forgetRecent(String path) {
     final key = OpenQueueBuilder.pathKey(path);
+    _closedTabs.removePath(path);
     final next = [
       for (final entry in _recents)
         if (OpenQueueBuilder.pathKey(entry.path) != key) entry,
@@ -812,7 +843,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         final tab = _tabs[index];
         if (OpenQueueBuilder.pathKey(tab.path) == oldKey &&
             !tab.controller.hasDocument) {
-          _closeTab(index);
+          _closeTab(index, remember: false);
         }
       }
       _showQueueNotice('已重新定位到 ${merge.merged.title}');
@@ -880,11 +911,66 @@ class _ReaderScreenState extends State<ReaderScreen>
     );
   }
 
-  void _closeTab(int index) {
+  Future<void> _reopenClosedTab() async {
+    if (_reopening || _closedTabs.isEmpty) return;
+    _reopening = true;
+    var skipped = 0;
+    try {
+      while (_closedTabs.isNotEmpty) {
+        final closed = _closedTabs.pop()!;
+        final key = OpenQueueBuilder.pathKey(closed.path);
+        final alreadyOpen = _tabs.any(
+          (tab) =>
+              OpenQueueBuilder.pathKey(tab.path) == key &&
+              tab.controller.hasDocument,
+        );
+        if (!alreadyOpen) {
+          FileSystemEntityType type;
+          try {
+            type = await FileSystemEntity.type(closed.path, followLinks: true);
+          } catch (_) {
+            type = FileSystemEntityType.notFound;
+          }
+          if (type != FileSystemEntityType.file) {
+            skipped++;
+            continue;
+          }
+        }
+        if (!mounted) return;
+        await _openPath(closed.path, restore: closed);
+        break;
+      }
+      if (skipped > 0 && mounted) {
+        _showQueueNotice('已跳过 $skipped 个找不到的已关闭标签');
+      }
+    } finally {
+      _reopening = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  void _closeTab(int index, {bool remember = true}) {
     if (index < 0 || index >= _tabs.length) return;
     _selectionEpoch++;
     if (index == _active) _flushPosition();
     final tab = _tabs.removeAt(index);
+    if (remember && tab.controller.hasDocument) {
+      _closedTabs.add(
+        ClosedTab(
+          path: tab.path,
+          page: tab.controller.page,
+          pageCount: tab.controller.pageCount,
+          pageFraction: tab.pageFraction,
+          zoomFactor: tab.zoomFactor,
+          fitPage: tab.fitMode == FitMode.page,
+          manualZoom: tab.fitMode == FitMode.manual,
+          rotation: tab.rotation,
+          singlePage: tab.singlePage,
+          paper: tab.paper,
+          bookmarks: tab.bookmarks.toList()..sort(),
+        ),
+      );
+    }
     tab.dispose();
     if (_tabs.isEmpty) {
       _zen = false;
@@ -901,6 +987,11 @@ class _ReaderScreenState extends State<ReaderScreen>
   @override
   void dispose() {
     _flushPosition();
+    if (Platform.isWindows) {
+      windowManager.removeListener(this);
+      _windowGeometryTimer?.cancel();
+      _saveWindowGeometrySync();
+    }
     WidgetsBinding.instance.removeObserver(this);
     _readerFocus.removeListener(_focusChanged);
     _readerFocus.dispose();
@@ -911,6 +1002,113 @@ class _ReaderScreenState extends State<ReaderScreen>
     }
     super.dispose();
   }
+
+  Future<void> _initWindowGeometry() async {
+    if (!mounted || !Platform.isWindows) return;
+    try {
+      final stored = await WindowGeometryStore.load();
+      if (!mounted) return;
+      if (stored != null) _lastWindowGeometry = stored;
+      if (await windowManager.isMinimized() ||
+          await windowManager.isFullScreen()) {
+        return;
+      }
+      if (!await windowManager.isMaximized()) {
+        _lastWindowGeometry = WindowGeometry(
+          bounds: await windowManager.getBounds(),
+          maximized: false,
+        );
+      } else if (_lastWindowGeometry != null) {
+        _lastWindowGeometry = WindowGeometry(
+          bounds: _lastWindowGeometry!.bounds,
+          maximized: true,
+        );
+      }
+    } catch (_) {
+      // Tests and managed desktops may not provide the window plugin.
+    }
+  }
+
+  Future<void> _rememberWindowGeometry() async {
+    if (!mounted || !Platform.isWindows) return;
+    try {
+      if (await windowManager.isMinimized() ||
+          await windowManager.isFullScreen()) {
+        return;
+      }
+      if (await windowManager.isMaximized()) {
+        final previous = _lastWindowGeometry;
+        if (previous != null) {
+          _lastWindowGeometry = WindowGeometry(
+            bounds: previous.bounds,
+            maximized: true,
+          );
+        } else {
+          final stored = await WindowGeometryStore.load();
+          if (stored != null) {
+            _lastWindowGeometry = WindowGeometry(
+              bounds: stored.bounds,
+              maximized: true,
+            );
+          }
+        }
+      } else {
+        _lastWindowGeometry = WindowGeometry(
+          bounds: await windowManager.getBounds(),
+          maximized: false,
+        );
+      }
+    } catch (_) {}
+  }
+
+  void _scheduleWindowGeometrySave() {
+    if (!Platform.isWindows) return;
+    _windowGeometryTimer?.cancel();
+    unawaited(_rememberWindowGeometry());
+    _windowGeometryTimer = Timer(
+      const Duration(milliseconds: 400),
+      _saveWindowGeometry,
+    );
+  }
+
+  void _saveWindowGeometry() {
+    final geometry = _lastWindowGeometry;
+    if (geometry != null) {
+      unawaited(WindowGeometryStore.save(geometry));
+    }
+  }
+
+  void _saveWindowGeometrySync() {
+    final geometry = _lastWindowGeometry;
+    if (geometry != null) WindowGeometryStore.saveSync(geometry);
+  }
+
+  Future<void> _closeWindow() async {
+    _windowGeometryTimer?.cancel();
+    await _rememberWindowGeometry();
+    _saveWindowGeometrySync();
+    try {
+      await windowManager.close();
+    } catch (_) {}
+  }
+
+  @override
+  void onWindowMoved() => _scheduleWindowGeometrySave();
+
+  @override
+  void onWindowResized() => _scheduleWindowGeometrySave();
+
+  @override
+  void onWindowMaximize() => _scheduleWindowGeometrySave();
+
+  @override
+  void onWindowUnmaximize() => _scheduleWindowGeometrySave();
+
+  @override
+  void onWindowRestore() => _scheduleWindowGeometrySave();
+
+  @override
+  void onWindowClose() => _saveWindowGeometrySync();
 
   void _focusChanged() {
     if (_readerFocus.hasPrimaryFocus) return;
@@ -962,6 +1160,7 @@ class _ReaderScreenState extends State<ReaderScreen>
       surface: tab == null ? CommandSurface.home : CommandSurface.reader,
       hasDocument: tab?.controller.hasDocument ?? false,
       prints: widget.printService != null,
+      canReopen: _closedTabs.isNotEmpty,
       searching: tab?.searching ?? false,
       zen: _zen,
       paper: tab?.paper ?? false,
@@ -1015,6 +1214,9 @@ class _ReaderScreenState extends State<ReaderScreen>
 
   @override
   void openPrintPreview() => unawaited(_openPrintPreview());
+
+  @override
+  void reopenClosedTab() => unawaited(_reopenClosedTab());
 
   @override
   void copyDocumentName() => unawaited(_copyCurrentFileName());
@@ -1601,7 +1803,7 @@ class _ReaderScreenState extends State<ReaderScreen>
         onHomeSearch: _search,
         onMinimize: Platform.isWindows ? () => windowManager.minimize() : null,
         onMaximize: Platform.isWindows ? maximize : null,
-        onWindowClose: Platform.isWindows ? () => windowManager.close() : null,
+        onWindowClose: Platform.isWindows ? _closeWindow : null,
         density: _appearance.density,
       ),
     );

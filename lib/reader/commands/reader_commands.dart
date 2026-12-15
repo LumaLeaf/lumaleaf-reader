@@ -12,6 +12,7 @@ abstract interface class ReaderCommandHost {
   void copyDocumentName();
   void copyDocumentPath();
   void revealDocument();
+  void reopenClosedTab();
   void focusFind();
   void findNext({bool reverse = false});
   void promptPageJump();
@@ -405,6 +406,18 @@ CommandRegistry buildReaderCommands(ReaderCommandHost host) {
       enabled: (_) => true,
       allowWhileEditing: true,
       execute: host.closeActiveTab,
+    ),
+    ReaderCommand(
+      id: 'reopen_closed',
+      group: CommandGroup.tab,
+      title: '重新打开关闭的标签',
+      englishTitle: 'Reopen closed tab',
+      aliases: const ['reopen', 'undo close', '恢复标签', '撤销关闭', '关闭的标签'],
+      scopes: _both,
+      shortcuts: [ctrl(LogicalKeyboardKey.keyT, shift: true)],
+      visible: (state) => state.canReopen,
+      enabled: (_) => true,
+      execute: host.reopenClosedTab,
     ),
     ReaderCommand(
       id: 'previous_tab',
