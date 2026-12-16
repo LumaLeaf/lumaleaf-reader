@@ -95,7 +95,6 @@ void main() {
             'colorSupported': false,
             'duplex': false,
             'color': false,
-            'printPermissionKnown': false,
             'paperOptions': [
               {
                 'id': 'default',
@@ -131,7 +130,6 @@ void main() {
     expect(caps.landscape, isTrue);
     expect(caps.duplexSupported, isFalse);
     expect(caps.colorSupported, isFalse);
-    expect(caps.printPermissionKnown, isFalse);
     expect(caps.paperOptions.single.name, '默认纸张');
     expect(caps.paperOptions.single.isDefault, isTrue);
   });

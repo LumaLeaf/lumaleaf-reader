@@ -61,7 +61,6 @@ void main() {
       expect(portrait.dpiX, 300);
       expect(portrait.duplexSupported, isTrue);
       expect(portrait.colorSupported, isTrue);
-      expect(portrait.printPermissionKnown, isTrue);
 
       final landscape = await service.queryCapabilities(
         printers.single.id,
@@ -79,7 +78,6 @@ void main() {
           SimulatedPrinter(
             id: 'sim-b',
             name: '合成打印机 B',
-            printPermissionKnown: false,
           ),
         ],
       );
@@ -90,7 +88,6 @@ void main() {
       );
       expect(caps.duplex, isFalse);
       expect(caps.color, isFalse);
-      expect(caps.printPermissionKnown, isFalse);
     },
   );
 

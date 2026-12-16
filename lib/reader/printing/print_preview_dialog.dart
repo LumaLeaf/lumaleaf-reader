@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 import '../../platform/printing/print_contract.dart';
 import '../document_session.dart';
@@ -73,6 +73,12 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
   PrintPageLayout? _previewLayout;
   PageInfo? _previewInfo;
   int _previewToken = 0;
+  RasterOperation? _previewOperation;
+  RasterOperation? _outputOperation;
+  bool _previewComplete = false;
+  bool get _restricted =>
+      widget.session.printPermission == DocumentPrintPermission.reducedQuality;
+  int get _rasterDpi => _restricted ? restrictedPrintDpi : standardPrintDpi;
 
   _PrintPhase _phase = _PrintPhase.editing;
   PrintJob? _job;
@@ -100,6 +106,8 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
   @override
   void dispose() {
     _disposed = true;
+    _previewOperation?.cancel();
+    _outputOperation?.cancel();
     _capToken++;
     _previewToken++;
     _jobSub?.cancel();
@@ -126,6 +134,8 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
 
   void _dropPreview() {
     _previewToken++;
+    _previewOperation?.cancel();
+    _previewComplete = false;
     _previewImage?.dispose();
     _previewImage = null;
     _previewLayout = null;
@@ -323,12 +333,14 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
           mode: _scaleMode,
           placementIndex: 0,
           documentPage: _previewPage,
+          rasterDpi: _rasterDpi,
           checkBudget: false,
         );
         _previewLayout = result.layout;
         _previewError = result.error;
       }
     });
+    if (_restricted) unawaited(_refreshPreview());
   }
 
   void _stepPreview(int delta) {
@@ -348,6 +360,8 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
     if (caps == null || _pageCount <= 0) return;
     final page = _previewPage.clamp(0, _pageCount - 1);
     final token = ++_previewToken;
+    _previewOperation?.cancel();
+    _previewComplete = false;
     _previewImage?.dispose();
     _previewImage = null;
     if (mounted) {
@@ -367,6 +381,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         mode: _scaleMode,
         placementIndex: 0,
         documentPage: page,
+        rasterDpi: _rasterDpi,
         checkBudget: false,
       );
       if (!initial.isValid) {
@@ -387,13 +402,19 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         heightPx = 1600;
         widthPx = math.max(1, (info.width * heightPx / info.height).round());
       }
-      final raster = await widget.session.rasterize(
+      final placement = initial.layout!.placement;
+      final raster = await _renderPrintPage(
         RasterRequest(
           page: page,
           scale: widthPx / info.width,
-          outWidth: widthPx,
-          outHeight: heightPx,
+          outWidth: math.min(widthPx, placement.rasterWidth),
+          outHeight: math.min(heightPx, placement.rasterHeight),
+          purpose: widget.session.canPrint
+              ? RasterPurpose.print
+              : RasterPurpose.legacy,
+          maxPixels: previewMaxPixels + 1600,
         ),
+        preview: true,
       );
       if (!mounted || _disposed || token != _previewToken) return;
       final image = await _imageFromRaster(raster);
@@ -407,11 +428,13 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         mode: _scaleMode,
         placementIndex: 0,
         documentPage: page,
+        rasterDpi: _rasterDpi,
         checkBudget: false,
       );
       setState(() {
         _previewImage?.dispose();
         _previewImage = image;
+        _previewComplete = widget.session.canPrint && raster.isComplete;
         _previewInfo = info;
         _previewLayout = latest.isValid ? latest.layout : null;
         _previewError = latest.error;
@@ -423,6 +446,25 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         _previewLoading = false;
         _previewError = '无法生成第 ${page + 1} 页预览';
       });
+    }
+  }
+
+  Future<Raster> _renderPrintPage(
+    RasterRequest request, {
+    required bool preview,
+  }) async {
+    final operation = widget.session.beginRender();
+    if (preview) {
+      _previewOperation = operation;
+    } else {
+      _outputOperation = operation;
+    }
+    try {
+      return await widget.session.rasterize(request, operation: operation);
+    } finally {
+      if (identical(_previewOperation, operation)) _previewOperation = null;
+      if (identical(_outputOperation, operation)) _outputOperation = null;
+      operation?.release();
     }
   }
 
@@ -491,16 +533,9 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
   }
 
   Future<void> _startPrint() async {
-    if (_phase != _PrintPhase.editing) return;
+    if (!_canPublish) return;
     final caps = _caps;
-    if (caps == null ||
-        !caps.printPermissionKnown ||
-        _rangeError != null ||
-        _selectedPages.isEmpty ||
-        _queryingCaps ||
-        _loadingPrinters) {
-      return;
-    }
+    if (caps == null) return;
     final selected = List<int>.of(_selectedPages);
     final scaleMode = _scaleMode;
     final copies = _copies;
@@ -526,6 +561,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         duplex: duplex,
         color: color,
         engine: widget.layoutEngine,
+        rasterDpi: _rasterDpi,
       );
     } catch (_) {
       if (!mounted || _disposed) return;
@@ -595,24 +631,29 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
       });
       try {
         final info = await widget.session.pageInfo(placement.documentPage);
-        final raster = await widget.session.rasterize(
+        if (!mounted || _disposed || _cancelRequested) break;
+        final raster = await _renderPrintPage(
           RasterRequest(
             page: placement.documentPage,
-            scale: placement.widthPx / info.width,
-            outWidth: placement.widthPx,
-            outHeight: placement.heightPx,
+            scale: placement.rasterWidth / info.width,
+            outWidth: placement.rasterWidth,
+            outHeight: placement.rasterHeight,
+            maxPixels: widget.layoutEngine.maxPagePixels,
+            purpose: RasterPurpose.print,
           ),
+          preview: false,
         );
-        if (raster.width != placement.widthPx ||
-            raster.height != placement.heightPx) {
-          throw StateError('bitmap size');
+        if (!mounted || _disposed || _cancelRequested) break;
+        if (!raster.isComplete) {
+          throw PrintException(
+            '第 ${placement.documentPage + 1} 页可能缺少内容，已停止打印。',
+          );
         }
-        if (_cancelRequested) break;
         await job.addPage(
           PrintPageData(
             placementIndex: index,
-            widthPx: placement.widthPx,
-            heightPx: placement.heightPx,
+            widthPx: raster.width,
+            heightPx: raster.height,
             rgba: raster.rgba,
           ),
         );
@@ -656,6 +697,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
 
   Future<void> _cancelJob() async {
     if (_phase != _PrintPhase.submitting || _cancelRequested) return;
+    _outputOperation?.cancel();
     setState(() {
       _cancelRequested = true;
       _message = '正在取消打印…';
@@ -1245,8 +1287,21 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
             ),
           ),
         const SizedBox(height: 8),
-        if (!caps.printPermissionKnown)
-          _warning(colors, '当前无法确认此文档的打印权限，已停用真实输出。你可以继续查看预览。'),
+        if (!widget.session.canPrint)
+          _warning(
+            colors,
+            widget.session.printPermission == DocumentPrintPermission.denied
+                ? '此文档禁止打印。你可以继续查看预览。'
+                : '当前无法确认此文档的打印权限，已停用真实输出。你可以继续查看预览。',
+          )
+        else ...[
+          Text(
+            _restricted ? '文档仅允许低质量打印，最高 150 dpi。' : '打印图像最高 300 dpi，纸张尺寸保持不变。',
+            style: T.ui12.copyWith(color: colors.textSecondary),
+          ),
+          if (_previewImage != null && !_previewComplete)
+            _warning(colors, '本页可能缺少内容，无法确认打印完整性。'),
+        ],
         if (_previewOverflowWarning) ...[
           const SizedBox(height: 6),
           _warning(
@@ -1437,7 +1492,10 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         !_queryingCaps &&
         !_loadingPrinters &&
         caps != null &&
-        caps.printPermissionKnown &&
+        widget.session.canPrint &&
+        _previewComplete &&
+        !_previewOverBudgetWarning &&
+        _previewError == null &&
         _rangeError == null &&
         _selectedPages.isNotEmpty &&
         _pageCount > 0;

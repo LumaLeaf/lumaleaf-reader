@@ -8,6 +8,7 @@ import 'package:lumaleaf_reader/reader/reader_page.dart';
 import 'package:lumaleaf_reader/reader/recents.dart';
 import 'package:lumaleaf_reader/reader/printing/simulated_print_service.dart';
 import 'package:lumaleaf_shell/shell.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -47,6 +48,30 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 50));
     }
+  }
+
+  // A mock document has no verified print permission, even on a simulated
+  // printer. Only the real SDK can authorize the fixture.
+  Future<bool> verifyPreviewOnly(
+    WidgetTester tester,
+    SimulatedPrintService service,
+  ) async {
+    if (QuirewiseBindings.tryLoad() != null) return false;
+    expect(Platform.environment.containsKey('QUIREWISE_DLL'), isFalse);
+    expect(find.textContaining('无法确认此文档的打印权限'), findsOneWidget);
+    final button = tester.widget<FilledButton>(
+      find.byKey(const Key('print-button')),
+    );
+    expect(button.onPressed, isNull);
+    expect(service.startJobCalls, 0);
+    await tester.tap(find.byKey(const Key('print-cancel')));
+    await settle(tester);
+    await tester.pumpWidget(const SizedBox());
+    var saved = false;
+    RecentsStore.saved.then((_) => saved = true);
+    await waitFor(tester, () => saved);
+    expect(saved, isTrue, reason: 'Recent files were still being saved');
+    return true;
   }
 
   testWidgets(
@@ -96,6 +121,7 @@ void main() {
       await tester.tap(find.byKey(const Key('print-range-current')));
       await settle(tester, turns: 4);
       expect(find.text('打印 1 页'), findsOneWidget);
+      if (await verifyPreviewOnly(tester, service)) return;
       await tester.tap(find.byKey(const Key('print-button')));
       await settle(tester, turns: 30);
 
@@ -175,6 +201,7 @@ void main() {
       await openPreview();
       await tester.tap(find.byKey(const Key('print-range-current')));
       await settle(tester, turns: 4);
+      if (await verifyPreviewOnly(tester, service)) return;
       await tester.tap(find.byKey(const Key('print-button')));
       await settle(tester, turns: 30);
       expect(service.startJobCalls, 1);

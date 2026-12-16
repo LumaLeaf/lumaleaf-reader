@@ -6,7 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/file_version.dart';
 import 'package:lumaleaf_reader/reader/reader_controller.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 class _FakeSource implements DocumentSource {
   _FakeSource({required this.pageCount, this.failOpen = false, this.text = ''});
@@ -34,7 +34,13 @@ class _FakeSource implements DocumentSource {
   }
 
   @override
-  Future<PageInfo> pageInfo(int page) async {
+  Future<ViewerPreferences?> viewerPreferences() async => null;
+
+  @override
+  Future<PageLabels?> pageLabels() async => null;
+
+  @override
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
     askedPages.add(page);
     if (page < 0 || page >= pageCount) {
       throw EngineException(EngineErrorCode.argument, 'page out of range');
@@ -43,7 +49,10 @@ class _FakeSource implements DocumentSource {
   }
 
   @override
-  Future<Raster> rasterize(RasterRequest request) async {
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) async {
     rasterCalls++;
     final gate = rasterGate;
     if (gate != null) await gate.future;

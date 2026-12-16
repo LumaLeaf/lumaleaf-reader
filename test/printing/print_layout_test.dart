@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/platform/printing/print_contract.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/printing/print_layout.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 PrinterCapabilities _caps({
   double margin = 5,
@@ -13,7 +13,6 @@ PrinterCapabilities _caps({
   double paperHeight = 297,
   double dpi = 300,
   String version = 'v1',
-  bool permissionKnown = true,
 }) {
   final width = landscape ? paperHeight : paperWidth;
   final height = landscape ? paperWidth : paperHeight;
@@ -37,12 +36,16 @@ PrinterCapabilities _caps({
     ],
     duplexSupported: true,
     colorSupported: true,
-    printPermissionKnown: permissionKnown,
   );
 }
 
 class _PageSource implements DocumentSource {
-  _PageSource(this.pageCount, {this.failPage});
+  _PageSource(
+    this.pageCount, {
+    this.failPage,
+    this.permission = DocumentPrintPermission.unknown,
+  });
+  final DocumentPrintPermission permission;
   final int pageCount;
   final int? failPage;
   final asked = <int>[];
@@ -54,11 +57,21 @@ class _PageSource implements DocumentSource {
   @override
   Future<DocumentInfo> open(String path, {String? password}) async {
     _open = true;
-    return DocumentInfo(path: path, pageCount: pageCount);
+    return DocumentInfo(
+      path: path,
+      pageCount: pageCount,
+      security: DocumentSecurity(printPermission: permission),
+    );
   }
 
   @override
-  Future<PageInfo> pageInfo(int page) async {
+  Future<ViewerPreferences?> viewerPreferences() async => null;
+
+  @override
+  Future<PageLabels?> pageLabels() async => null;
+
+  @override
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
     asked.add(page);
     if (page == failPage) {
       throw EngineException(EngineErrorCode.format, 'broken page');
@@ -69,7 +82,10 @@ class _PageSource implements DocumentSource {
   }
 
   @override
-  Future<Raster> rasterize(RasterRequest request) async => Raster(
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) async => Raster(
     width: request.outWidth,
     height: request.outHeight,
     rgba: Uint8List(request.outWidth * request.outHeight * 4),
@@ -105,7 +121,7 @@ void main() {
       );
       final layout = result.layout!;
       final expectedScale = 200 / 210;
-    expect(layout.scale, closeTo(expectedScale, 1e-4));
+      expect(layout.scale, closeTo(expectedScale, 1e-4));
       expect(layout.widthPt, closeTo(595.28 * expectedScale, 0.01));
       expect(layout.widthPt / layout.heightPt, closeTo(595.28 / 841.89, 1e-5));
       final printableTop = 5 * mmToPt;
@@ -246,7 +262,6 @@ void main() {
       dpiY: 300,
       landscape: false,
       paperOptions: noArea.paperOptions,
-      printPermissionKnown: true,
     );
     expect(
       engine
@@ -318,13 +333,11 @@ void main() {
     );
     expect(unknownPlan.plan!.printPermissionKnown, isFalse);
 
-    final knownSource = _PageSource(3);
-    final known = await DocumentSession.open(
-      knownSource,
-      'x',
-      id: 12,
-      printPermissionKnown: true,
+    final knownSource = _PageSource(
+      3,
+      permission: DocumentPrintPermission.allowed,
     );
+    final known = await DocumentSession.open(knownSource, 'x', id: 12);
     addTearDown(() async => known.release());
     final knownPlan = await buildPrintPlan(
       session: known,
@@ -416,7 +429,6 @@ void main() {
         paperOptions: noDuplex.paperOptions,
         duplexSupported: false,
         colorSupported: false,
-        printPermissionKnown: true,
       );
       final unsupportedResult = await buildPrintPlan(
         session: session,

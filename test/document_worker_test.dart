@@ -10,6 +10,71 @@ void main() {
   final fixture = File('testdata/mixed-sizes.pdf').absolute.path;
   final native = Platform.environment.containsKey('QUIREWISE_DLL');
   test(
+    'SDK snapshot, region and print diagnostics cross the worker boundary',
+    () async {
+      final worker = await DocumentWorker.start();
+      addTearDown(worker.close);
+      final info = await worker.open(fixture);
+      expect(info.encrypted, isFalse);
+      expect(info.security.printPermission, DocumentPrintPermission.allowed);
+      expect((await worker.pageInfo(0)).hasText, isNull);
+      expect((await worker.pageInfo(0, detectContent: true)).hasText, isFalse);
+      expect((await worker.pageLabels())?.labelFor(1), '2');
+      expect((await worker.viewerPreferences())?.printScalingNone, isFalse);
+      const request = RasterRequest(
+        page: 0,
+        x: 40,
+        y: 730,
+        width: 100,
+        height: 32,
+        scale: 1,
+        outWidth: 0,
+        outHeight: 0,
+        purpose: RasterPurpose.print,
+      );
+      final operation = RasterOperation.begin();
+      try {
+        operation.cancel();
+        await expectLater(
+          worker.rasterize(request, operation: operation),
+          throwsA(
+            isA<EngineException>().having(
+              (e) => e.code,
+              'code',
+              EngineErrorCode.canceled,
+            ),
+          ),
+        );
+      } finally {
+        expect(operation.release(), 0);
+      }
+      final next = RasterOperation.begin();
+      try {
+        final raster = await worker.rasterize(request, operation: next);
+        expect(next.state, RasterOperationState.completed);
+        expect((raster.width, raster.height), (100, 32));
+        expect(raster.diagnostics?.completeness, RasterCompleteness.complete);
+        expect(raster.rgba.first, greaterThan(raster.rgba[1]));
+      } finally {
+        expect(next.release(), 0);
+      }
+      final partial = await worker.rasterize(
+        const RasterRequest(
+          page: 1,
+          scale: 1,
+          outWidth: 0,
+          outHeight: 0,
+          maxPixels: 842 * 8,
+          allowTruncated: true,
+          purpose: RasterPurpose.print,
+        ),
+      );
+      expect(partial.truncated, isTrue);
+      expect(partial.isComplete, isFalse);
+    },
+    skip: !native,
+  );
+  test(
     'background document owns its handle, streams geometry and returns complete RGBA',
     () async {
       final worker = await DocumentWorker.start();

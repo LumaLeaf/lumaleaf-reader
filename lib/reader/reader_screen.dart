@@ -1554,10 +1554,23 @@ class _ReaderScreenState extends State<ReaderScreen>
     _showingPrint = true;
     unawaited(tab.controller.probeExternalFile(force: true));
     try {
+      var scaleMode = PrintScaleMode.fit;
+      try {
+        if ((await session.viewerPreferences())?.printScalingNone == true) {
+          scaleMode = PrintScaleMode.actual;
+        }
+      } on EngineException {
+        // Optional PDF preferences must not block the print dialog.
+      }
+      if (!mounted || _tab != tab || tab.controller.info != session.info) {
+        await session.release();
+        return;
+      }
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
         builder: (_) => PrintPreviewDialog(
+          initialScaleMode: scaleMode,
           service: service,
           session: session,
           currentPage: tab.controller.page,

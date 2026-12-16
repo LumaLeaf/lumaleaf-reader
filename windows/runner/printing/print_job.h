@@ -22,6 +22,14 @@ struct PrintPagePlacement {
   int y_px = 0;
   int width_px = 0;
   int height_px = 0;
+  int raster_width = 0;
+  int raster_height = 0;
+
+  bool Accepts(int width, int height) const {
+    return width > 0 && height > 0 && width <= raster_width &&
+           height <= raster_height &&
+           (width == raster_width || height == raster_height);
+  }
 };
 
 // Page coordinates are physical-page device pixels (the same model the Dart

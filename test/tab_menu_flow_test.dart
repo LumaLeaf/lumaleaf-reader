@@ -66,6 +66,14 @@ void main() {
     }
   }
 
+  Future<void> closeApp(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox());
+    var saved = false;
+    RecentsStore.saved.then((_) => saved = true);
+    await waitFor(tester, () => saved);
+    expect(saved, isTrue, reason: 'Recent files were still being saved');
+  }
+
   Future<void> settle(WidgetTester tester, {int turns = 6}) async {
     for (var turn = 0; turn < turns; turn++) {
       await tester.runAsync(
@@ -138,13 +146,7 @@ void main() {
       final inactivePath = inactiveIndex == 0 ? a.path : b.path;
 
       await openTabMenu(tester, inactivePath);
-      for (final label in [
-        '复制文件名',
-        '复制完整路径',
-        '在文件夹中显示',
-        '关闭标签',
-        '关闭其他标签',
-      ]) {
+      for (final label in ['复制文件名', '复制完整路径', '在文件夹中显示', '关闭标签', '关闭其他标签']) {
         expect(find.text(label), findsOneWidget);
       }
       await tester.tap(find.text('复制文件名'));
@@ -167,6 +169,7 @@ void main() {
       expect(find.text('已在文件夹中选中该文件'), findsOneWidget);
       bar = tester.widget<ReaderTitleBar>(find.byType(ReaderTitleBar));
       expect(bar.active, activeBefore);
+      await closeApp(tester);
     },
   );
 
@@ -186,8 +189,7 @@ void main() {
     expect(bar.active, 0);
     expect(find.byType(ReaderPage), findsWidgets);
 
-    await tester.pumpWidget(const SizedBox());
-    await settle(tester, turns: 15);
+    await closeApp(tester);
 
     await pumpApp(tester, paths: [a.path, b.path]);
     bar = tester.widget<ReaderTitleBar>(find.byType(ReaderTitleBar));
@@ -200,5 +202,6 @@ void main() {
     expect(bar.active, 0);
     expect(bar.home, isFalse);
     expect(find.byType(ReaderPage), findsWidgets);
+    await closeApp(tester);
   });
 }

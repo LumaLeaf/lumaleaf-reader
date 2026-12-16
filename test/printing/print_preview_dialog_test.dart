@@ -8,14 +8,21 @@ import 'package:lumaleaf_reader/platform/printing/print_contract.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/printing/print_preview_dialog.dart';
 import 'package:lumaleaf_reader/reader/printing/simulated_print_service.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 class _FakeSource implements DocumentSource {
-  _FakeSource({this.pageCount = 5});
+  _FakeSource({
+    this.pageCount = 5,
+    this.permission = DocumentPrintPermission.allowed,
+  });
+
+  final DocumentPrintPermission permission;
 
   final int pageCount;
   int closeCalls = 0;
   int rasterCalls = 0;
+  final requests = <RasterRequest>[];
+  int? incompleteOnCall;
   final List<int> pageInfoRequests = [];
   final List<int> rasterRequests = [];
   bool _open = false;
@@ -26,23 +33,48 @@ class _FakeSource implements DocumentSource {
   @override
   Future<DocumentInfo> open(String path, {String? password}) async {
     _open = true;
-    return DocumentInfo(path: path, pageCount: pageCount);
+    return DocumentInfo(
+      path: path,
+      pageCount: pageCount,
+      security: DocumentSecurity(printPermission: permission),
+    );
   }
 
   @override
-  Future<PageInfo> pageInfo(int page) async {
+  Future<ViewerPreferences?> viewerPreferences() async => null;
+
+  @override
+  Future<PageLabels?> pageLabels() async => null;
+
+  @override
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
     pageInfoRequests.add(page);
     return PageInfo(index: page, width: 595, height: 842, rotation: 0);
   }
 
   @override
-  Future<Raster> rasterize(RasterRequest request) async {
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) async {
     rasterCalls++;
+    requests.add(request);
     rasterRequests.add(request.page);
     return Raster(
       width: request.outWidth,
       height: request.outHeight,
       rgba: Uint8List(request.outWidth * request.outHeight * 4),
+      diagnostics: RasterDiagnostics(
+        missingWidgets: incompleteOnCall == rasterCalls ? 1 : 0,
+        opsSkipped: 0,
+        truncated: false,
+        coverage: const RasterCoverage(
+          operations: true,
+          imageDecode: true,
+          truncation: true,
+          completeAccounting: true,
+        ),
+      ),
     );
   }
 
@@ -60,24 +92,21 @@ class _FakeSource implements DocumentSource {
   }
 }
 
-SimulatedPrinter _printer({bool permissionKnown = true, int dpi = 96}) =>
-    SimulatedPrinter(
-      id: 'sim-a',
-      name: '合成打印机 A',
-      isDefault: true,
-      duplexSupported: true,
-      colorSupported: true,
-      dpi: dpi.toDouble(),
-      printPermissionKnown: permissionKnown,
-    );
+SimulatedPrinter _printer({int dpi = 96}) => SimulatedPrinter(
+  id: 'sim-a',
+  name: '合成打印机 A',
+  isDefault: true,
+  duplexSupported: true,
+  colorSupported: true,
+  dpi: dpi.toDouble(),
+);
 
 SimulatedPrintService _service({
-  bool permissionKnown = true,
   int dpi = 96,
   Duration pageDelay = Duration.zero,
   int? failAtPlacement,
 }) => SimulatedPrintService(
-  printers: [_printer(permissionKnown: permissionKnown, dpi: dpi)],
+  printers: [_printer(dpi: dpi)],
   pageDelay: pageDelay,
   failAtPlacement: failAtPlacement,
 );
@@ -152,7 +181,6 @@ PrinterCapabilities _controlledCaps(
       isDefault: true,
     ),
   ],
-  printPermissionKnown: true,
 );
 
 Future<void> _settle(WidgetTester tester, {int turns = 12}) async {
@@ -222,6 +250,67 @@ Future<void> _openDialog(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  testWidgets('document denial overrides a ready printer', (tester) async {
+    final source = _FakeSource(permission: DocumentPrintPermission.denied);
+    final service = _service();
+    final session = await tester.runAsync(() => _session(source));
+    await _openDialog(tester, service: service, session: session!);
+    expect(find.textContaining('此文档禁止打印'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const Key('print-button')))
+          .onPressed,
+      isNull,
+    );
+    expect(service.startJobCalls, 0);
+    expect(source.requests.single.purpose, RasterPurpose.legacy);
+    await tester.tap(find.byKey(const Key('print-close-icon')));
+    await _settle(tester);
+  });
+
+  testWidgets('restricted output caps the bitmap, not the paper geometry', (
+    tester,
+  ) async {
+    final source = _FakeSource(
+      pageCount: 1,
+      permission: DocumentPrintPermission.reducedQuality,
+    );
+    final service = _service(dpi: 600);
+    final session = await tester.runAsync(() => _session(source));
+    await _openDialog(tester, service: service, session: session!);
+    expect(find.textContaining('最高 150 dpi'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('print-button')));
+    await _settle(tester, turns: 20);
+    final job = service.jobs.single;
+    expect(job.committed, isTrue);
+    final target = job.plan.placements.single;
+    expect(target.widthPx, greaterThan(4000));
+    for (final request in source.requests) {
+      expect(request.purpose, RasterPurpose.print);
+      expect(request.outWidth, lessThanOrEqualTo(595 * 150 / 72));
+      expect(request.outHeight, lessThanOrEqualTo(842 * 150 / 72));
+    }
+    expect(job.pages.single.widthPx, lessThanOrEqualTo(target.widthPx / 4 + 1));
+    await tester.tap(find.byKey(const Key('print-close')));
+    await _settle(tester);
+  });
+
+  testWidgets('output diagnostics can stop a job after a complete preview', (
+    tester,
+  ) async {
+    final source = _FakeSource(pageCount: 1)..incompleteOnCall = 2;
+    final service = _service();
+    final session = await tester.runAsync(() => _session(source));
+    await _openDialog(tester, service: service, session: session!);
+    await tester.tap(find.byKey(const Key('print-button')));
+    await _settle(tester, turns: 20);
+    expect(service.jobs.single.pages, isEmpty);
+    expect(service.jobs.single.committed, isFalse);
+    expect(find.textContaining('可能缺少内容'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('print-close')));
+    await _settle(tester);
+  });
+
   testWidgets('no devices disables printing and still closes cleanly', (
     tester,
   ) async {
@@ -244,10 +333,13 @@ void main() {
   testWidgets('unknown print permissions keep real output disabled', (
     tester,
   ) async {
-    final source = _FakeSource(pageCount: 2);
+    final source = _FakeSource(
+      pageCount: 2,
+      permission: DocumentPrintPermission.unknown,
+    );
     final session =
         await tester.runAsync(() => _session(source)) as DocumentSession;
-    final service = _service(permissionKnown: false);
+    final service = _service();
     await _openDialog(tester, service: service, session: session);
     expect(find.textContaining('无法确认此文档的打印权限'), findsOneWidget);
     final button = tester.widget<FilledButton>(

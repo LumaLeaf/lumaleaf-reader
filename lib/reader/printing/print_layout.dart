@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:quirewise_pdf/quirewise_pdf.dart';
+import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 import '../../platform/printing/print_contract.dart';
 import '../document_session.dart';
@@ -9,10 +9,12 @@ const double mmPerInch = 25.4;
 const double pointsPerInch = 72.0;
 const double mmToPt = pointsPerInch / mmPerInch;
 
-/// 64 MiB of RGBA per page. A4 at 300 dpi is about 33 MiB; 600 dpi exceeds
-/// this budget and must be rejected explicitly instead of silently shrinking.
+/// Limit the source bitmap to 64 MiB of RGBA per page. A 600 dpi device
+/// can still print a 300 dpi source at the requested physical size.
 const int defaultMaxPagePixels = 64 * 1024 * 1024 ~/ 4;
 const int maxImageDimension = 32768;
+const int standardPrintDpi = 300;
+const int restrictedPrintDpi = 150;
 
 class PrintPageLayout {
   const PrintPageLayout({
@@ -98,6 +100,7 @@ class PrintLayoutEngine {
     required int placementIndex,
     required int documentPage,
     bool checkBudget = true,
+    int? rasterDpi,
   }) {
     if (page.width <= 0 || page.height <= 0) {
       return const PrintLayoutResult.error('页面尺寸无效');
@@ -150,7 +153,25 @@ class PrintLayoutEngine {
     if (checkBudget && (widthPx > maxDimension || heightPx > maxDimension)) {
       return const PrintLayoutResult.error('页面在所选分辨率下尺寸过大');
     }
-    final pixels = widthPx * heightPx;
+    // Bound sampling on both the source page and the physical output.
+    // Enlarging a reduced-quality document must not reveal more detail.
+    final limit = rasterDpi == null
+        ? double.infinity
+        : rasterDpi / pointsPerInch;
+    final sampling = math.min(
+      math.min(widthPx / page.width, heightPx / page.height),
+      math.min(limit, scale * limit),
+    );
+    final rasterWidth = rasterDpi == null
+        ? widthPx
+        : (page.width * sampling).floor();
+    final rasterHeight = rasterDpi == null
+        ? heightPx
+        : (page.height * sampling).floor();
+    if (rasterWidth < 1 || rasterHeight < 1) {
+      return const PrintLayoutResult.error('页面过小，无法按所选分辨率打印');
+    }
+    final pixels = rasterWidth * rasterHeight;
     if (checkBudget && pixels > maxPagePixels) {
       return PrintLayoutResult.error(
         '当前页在所选分辨率下约 $pixels 像素，超出单页打印内存预算。'
@@ -166,6 +187,8 @@ class PrintLayoutEngine {
           yPx: yPx,
           widthPx: widthPx,
           heightPx: heightPx,
+          rasterWidth: rasterWidth,
+          rasterHeight: rasterHeight,
         ),
         scale: scale,
         leftPt: leftPt,
@@ -195,6 +218,7 @@ Future<PrintPlanBuildResult> buildPrintPlan({
   required bool duplex,
   required bool color,
   PrintLayoutEngine engine = const PrintLayoutEngine(),
+  int? rasterDpi,
 }) async {
   if (documentPages.isEmpty) {
     return const PrintPlanBuildResult.error('请至少选择一页');
@@ -231,6 +255,10 @@ Future<PrintPlanBuildResult> buildPrintPlan({
       mode: scaleMode,
       placementIndex: index,
       documentPage: page,
+      rasterDpi:
+          session.printPermission == DocumentPrintPermission.reducedQuality
+          ? math.min(rasterDpi ?? restrictedPrintDpi, restrictedPrintDpi)
+          : rasterDpi,
     );
     if (!result.isValid) {
       return PrintPlanBuildResult.error(
@@ -251,7 +279,7 @@ Future<PrintPlanBuildResult> buildPrintPlan({
       color: color,
       scaleMode: scaleMode,
       documentSessionId: session.id,
-      printPermissionKnown: session.printPermissionKnown,
+      printPermissionKnown: session.canPrint,
     ),
     List.unmodifiable(overflowPages),
   );

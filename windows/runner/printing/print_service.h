@@ -7,8 +7,8 @@
 
 #include <memory>
 
-// Windows printer enumeration and confirmed printable geometry. Page output is
-// intentionally not exposed: the SDK cannot yet establish print permissions.
+// Windows printer discovery, printable geometry and background page output.
+// The Reader supplies the document permission snapshot with each print plan.
 namespace printing {
 
 std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> CreateChannel(

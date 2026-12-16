@@ -136,6 +136,19 @@ class DocumentPropertiesController extends ChangeNotifier {
 
   String get repairLabel => formatRepairCount(_document?.repairCount);
 
+  String? get encryptionLabel => switch (_document?.encrypted) {
+    true => '已加密',
+    false => '未加密',
+    null => null,
+  };
+
+  String? get printLabel => switch (_document?.security.printPermission) {
+    DocumentPrintPermission.allowed => '允许',
+    DocumentPrintPermission.reducedQuality => '仅限低质量（最高 150 dpi）',
+    DocumentPrintPermission.denied => '禁止',
+    _ => null,
+  };
+
   String get summary {
     final document = _document;
     if (document == null) return '未打开文档';

@@ -30,7 +30,13 @@ class MockDocumentSource implements DocumentSource {
   }
 
   @override
-  Future<PageInfo> pageInfo(int page) async {
+  Future<ViewerPreferences?> viewerPreferences() async => null;
+
+  @override
+  Future<PageLabels?> pageLabels() async => null;
+
+  @override
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
     _ensureOpen();
     _ensureRange(page);
     // A4：595.28 × 841.89 pt
@@ -39,7 +45,7 @@ class MockDocumentSource implements DocumentSource {
       width: 595.28,
       height: 841.89,
       rotation: 0,
-      hasText: true,
+      hasText: detectContent ? true : null,
     );
   }
 
@@ -78,10 +84,16 @@ class MockDocumentSource implements DocumentSource {
   }
 
   @override
-  Future<Raster> rasterize(RasterRequest request) async {
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) async {
     _ensureOpen();
     _ensureRange(request.page);
 
+    if (operation != null || request.hasRegion) {
+      throw EngineException(EngineErrorCode.unsupported, '模拟文档不支持此渲染请求');
+    }
     final w = request.outWidth;
     final h = request.outHeight;
     if (w <= 0 || h <= 0) {

@@ -6,8 +6,7 @@ import 'print_contract.dart';
 
 /// Native Windows printer enumeration and confirmed printable geometry.
 ///
-/// Real output stays disabled until the SDK can establish print permissions;
-/// [startJob] is deliberately refused rather than risking unverified output.
+/// Only a plan authorized by the opened PDF snapshot may start a job.
 class WindowsPrintService implements PrintService {
   WindowsPrintService({
     MethodChannel? channel,
@@ -108,6 +107,8 @@ class WindowsPrintService implements PrintService {
               'yPx': placement.yPx,
               'widthPx': placement.widthPx,
               'heightPx': placement.heightPx,
+              'rasterWidth': placement.rasterWidth,
+              'rasterHeight': placement.rasterHeight,
             },
         ],
       });
@@ -209,7 +210,6 @@ class WindowsPrintService implements PrintService {
       colorSupported: map['colorSupported'] == true,
       duplex: map['duplex'] == true,
       color: map['color'] == true,
-      printPermissionKnown: map['printPermissionKnown'] == true,
     );
   }
 
@@ -489,9 +489,7 @@ class WindowsPrintJob implements PrintJob {
       _markFailed(message, placement);
       throw const PrintException(message);
     }
-    if (page.widthPx != placement.widthPx ||
-        page.heightPx != placement.heightPx ||
-        page.rgba.length != page.widthPx * page.heightPx * 4) {
+    if (!placement.accepts(page)) {
       final message = '第 ${placement.documentPage + 1} 页的位图尺寸无效';
       _markFailed(message, placement);
       throw PrintException(message);

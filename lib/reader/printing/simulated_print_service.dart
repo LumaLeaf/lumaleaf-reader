@@ -12,7 +12,6 @@ class SimulatedPrinter {
     this.colorSupported = false,
     this.marginMm = 5,
     this.dpi = 300,
-    this.printPermissionKnown = true,
   });
 
   static const defaultPapers = [
@@ -35,12 +34,10 @@ class SimulatedPrinter {
   final bool colorSupported;
   final double marginMm;
   final double dpi;
-  final bool printPermissionKnown;
 }
 
 /// Deterministic in-process print backend used by P01–P08 and UI tests. It
-/// never creates a printer job; `printPermissionKnown` can still be false to
-/// exercise the same gating as a real device when permissions are unknown.
+/// never creates a Windows printer job.
 class SimulatedPrintService implements PrintService {
   SimulatedPrintService({
     List<SimulatedPrinter>? printers,
@@ -148,7 +145,6 @@ class SimulatedPrintService implements PrintService {
       colorSupported: printer.colorSupported,
       duplex: duplex && printer.duplexSupported,
       color: color && printer.colorSupported,
-      printPermissionKnown: printer.printPermissionKnown,
     );
   }
 
@@ -238,9 +234,7 @@ class SimulatedPrintJob implements PrintJob {
       throw const PrintException('页序与打印计划不一致');
     }
     final placement = plan.placements[index];
-    if (page.widthPx != placement.widthPx ||
-        page.heightPx != placement.heightPx ||
-        page.rgba.length != page.widthPx * page.heightPx * 4) {
+    if (!placement.accepts(page)) {
       _failed = true;
       _emit(
         PrintEventKind.failed,

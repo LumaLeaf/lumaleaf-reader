@@ -212,8 +212,8 @@ const char* StateName(PrintJobState state) {
 bool PrintOneSpecificPage(PrintJob* job, const std::vector<uint8_t>& pixels,
                           const PrintPagePlacement& placement,
                           std::wstring* error) {
-  return job->EnqueuePage(placement.placement_index, placement.width_px,
-                          placement.height_px, pixels.data(), pixels.size(),
+  return job->EnqueuePage(placement.placement_index, placement.raster_width,
+                          placement.raster_height, pixels.data(), pixels.size(),
                           error);
 }
 
@@ -278,7 +278,7 @@ int PrintTwoPageJob(const DeviceGeometry& geometry,
   std::wstring error;
   auto job = PrintJob::Start(std::move(options), &error);
   if (!job) {
-    std::printf("main_job_start=false error=%s\n", std::string(error.begin(), error.end()).c_str());
+    std::printf("main_job_start=false error=%ls\n", error.c_str());
     return 1;
   }
   PrintJobStatus status;
@@ -366,9 +366,14 @@ int wmain(int argc, wchar_t** argv) {
       CenteredPlacement(geometry, 0, width_one, height_one),
       CenteredPlacement(geometry, 1, width_two, height_two),
   };
+  // Verify 300 and 150 dpi sources at the printer's 600 dpi placement.
+  placements[0].raster_width = width_one / 2;
+  placements[0].raster_height = height_one / 2;
+  placements[1].raster_width = width_two / 4;
+  placements[1].raster_height = height_two / 4;
   std::vector<std::vector<uint8_t>> pages = {
-      PageOne(width_one, height_one),
-      PageTwo(width_two, height_two),
+      PageOne(placements[0].raster_width, placements[0].raster_height),
+      PageTwo(placements[1].raster_width, placements[1].raster_height),
   };
   if (!WriteManifest(output + L".json", geometry, placements)) {
     std::printf("manifest=false\n");

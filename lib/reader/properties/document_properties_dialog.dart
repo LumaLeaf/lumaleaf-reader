@@ -223,6 +223,10 @@ class _DocumentPropertiesDialogState extends State<DocumentPropertiesDialog> {
                         copyMessage: '已复制修复状态',
                         maxLines: 3,
                       ),
+                      if (_properties.encryptionLabel case final label?)
+                        _field(context, '加密状态', label),
+                      if (_properties.printLabel case final label?)
+                        _field(context, '打印权限', label),
                       if (_properties.title != null)
                         _field(
                           context,

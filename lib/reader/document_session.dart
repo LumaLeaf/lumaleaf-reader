@@ -9,13 +9,7 @@ import 'mock_source.dart';
 /// and preview code can acquire additional leases so a reload never releases a
 /// snapshot that a print job still reads.
 class DocumentSession {
-  DocumentSession._(
-    this.id,
-    this._source,
-    this.info,
-    this._firstPage,
-    this.printPermissionKnown,
-  )
+  DocumentSession._(this.id, this._source, this.info, this._firstPage)
     : _pageInfos = {0: _firstPage};
 
   /// Opens [path] on [source]. On failure the source is closed and the error is
@@ -24,12 +18,11 @@ class DocumentSession {
     DocumentSource source,
     String path, {
     required int id,
-    bool printPermissionKnown = false,
   }) async {
     try {
       final info = await source.open(path);
       final first = await source.pageInfo(0);
-      return DocumentSession._(id, source, info, first, printPermissionKnown);
+      return DocumentSession._(id, source, info, first);
     } catch (_) {
       await source.close();
       rethrow;
@@ -40,10 +33,19 @@ class DocumentSession {
   final DocumentSource _source;
   final DocumentInfo info;
   final PageInfo _firstPage;
-  /// Whether the source can vouch for effective print permission (unlocked,
-  /// not print-disabled, and within any restricted-quality limits). The
-  /// locked SDK has no such result yet, so real documents stay unknown.
-  final bool printPermissionKnown;
+  DocumentPrintPermission get printPermission => info.security.printPermission;
+  bool get canPrint =>
+      printPermission == DocumentPrintPermission.allowed ||
+      printPermission == DocumentPrintPermission.reducedQuality;
+
+  RasterOperation? beginRender() {
+    _ensureOpen();
+    if (_source is! DocumentWorker) return null;
+    final bindings = QuirewiseBindings.tryLoad();
+    if (bindings == null || !bindings.supportsCancel) return null;
+    return RasterOperation.begin(bindings: bindings);
+  }
+
   final Map<int, PageInfo> _pageInfos;
   int _leases = 1; // one lease belongs to the controller while it is current
   bool _closing = false;
@@ -59,8 +61,9 @@ class DocumentSession {
 
   PageInfo? cachedPageInfo(int page) => _pageInfos[page];
 
-  Future<PageInfo> pageInfo(int page) async {
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
     _ensureOpen();
+    if (detectContent) return _source.pageInfo(page, detectContent: true);
     final cached = _pageInfos[page];
     if (cached != null) return cached;
     final info = await _source.pageInfo(page);
@@ -92,13 +95,26 @@ class DocumentSession {
     return _source.pageText(page);
   }
 
-  Future<Raster> rasterize(RasterRequest request) {
+  Future<ViewerPreferences?> viewerPreferences() {
     _ensureOpen();
-    return _source.rasterize(request);
+    return _source.viewerPreferences();
   }
 
-  /// Page-by-page output helper for print preview and printing. [width] is the
-  /// target pixel width; the height follows the page's display geometry.
+  Future<PageLabels?> pageLabels() {
+    _ensureOpen();
+    return _source.pageLabels();
+  }
+
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) {
+    _ensureOpen();
+    return _source.rasterize(request, operation: operation);
+  }
+
+  /// Renders a display image at the requested [width]. Print jobs use
+  /// [rasterize] with a print purpose and explicit pixel budget instead.
   Future<Raster> rasterPage(int page, {required int width}) async {
     _ensureOpen();
     final geometry = await pageInfo(page);

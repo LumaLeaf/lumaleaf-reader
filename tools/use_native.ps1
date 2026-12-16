@@ -1,5 +1,5 @@
 # 同时切换原生库和对应的 Dart 绑定。
-#   .\tools\use_native.ps1 -Version native-v0.2.5 -Fetch
+#   .\tools\use_native.ps1 -Version native-v0.2.6 -Fetch
 param(
     [Parameter(Mandatory = $true)]
     [ValidatePattern('^native-v0\.2\.(0|[1-9][0-9]*)$')]

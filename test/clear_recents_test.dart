@@ -47,26 +47,24 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Widget home(
-    List<RecentEntry> docs, {
-    VoidCallback? onClearRecent,
-  }) => MaterialApp(
-    home: Scaffold(
-      body: StartScreen(
-        recents: docs,
-        colors: InkColors.light,
-        searchFocus: search,
-        density: 1,
-        grid: false,
-        onGrid: (_) {},
-        onRemove: (_) {},
-        onStar: (_) {},
-        onOpenPath: (_) {},
-        onChooseFile: () {},
-        onClearRecent: onClearRecent,
-      ),
-    ),
-  );
+  Widget home(List<RecentEntry> docs, {VoidCallback? onClearRecent}) =>
+      MaterialApp(
+        home: Scaffold(
+          body: StartScreen(
+            recents: docs,
+            colors: InkColors.light,
+            searchFocus: search,
+            density: 1,
+            grid: false,
+            onGrid: (_) {},
+            onRemove: (_) {},
+            onStar: (_) {},
+            onOpenPath: (_) {},
+            onChooseFile: () {},
+            onClearRecent: onClearRecent,
+          ),
+        ),
+      );
 
   Future<void> waitFor(
     WidgetTester tester,
@@ -204,6 +202,12 @@ void main() {
         () => find.byType(ReaderPage).evaluate().isNotEmpty,
       );
       await settle(tester);
+      final opened = tester
+          .widgetList<ReaderPage>(find.byType(ReaderPage))
+          .first
+          .controller;
+      final openedPageCount = opened.pageCount;
+      if (!opened.usingMock) expect(openedPageCount, 3);
       await tester.tap(find.byTooltip('主页'));
       await waitFor(
         tester,
@@ -233,7 +237,7 @@ void main() {
       expect(savedA.starred, isTrue);
       expect(savedA.bookmarks, [0, 2]);
       expect(savedA.page, 1);
-      expect(savedA.pageCount, 3);
+      expect(savedA.pageCount, openedPageCount);
       expect(savedA.zoom, 1.25);
       final savedB = afterClear.firstWhere((entry) => entry.path == b.path);
       expect(savedB.hidden, isTrue);

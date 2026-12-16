@@ -58,7 +58,6 @@ class PrinterCapabilities {
     this.colorSupported = false,
     this.duplex = false,
     this.color = false,
-    required this.printPermissionKnown,
   });
 
   final String printerId;
@@ -81,11 +80,6 @@ class PrinterCapabilities {
   final bool colorSupported;
   final bool duplex;
   final bool color;
-
-  /// True only when the native layer can establish that this document is not
-  /// locked or marked no-print. The current SDK cannot, so real devices stay
-  /// preview-only rather than risk unverified output.
-  final bool printPermissionKnown;
 }
 
 class PrintPagePlacement {
@@ -96,7 +90,10 @@ class PrintPagePlacement {
     required this.yPx,
     required this.widthPx,
     required this.heightPx,
-  });
+    int? rasterWidth,
+    int? rasterHeight,
+  }) : rasterWidth = rasterWidth ?? widthPx,
+       rasterHeight = rasterHeight ?? heightPx;
 
   final int placementIndex;
   final int documentPage; // 0-based document page index
@@ -104,6 +101,19 @@ class PrintPagePlacement {
   final int yPx;
   final int widthPx;
   final int heightPx;
+
+  // The driver destination stays in device pixels even when the source
+  // bitmap is limited by document permissions or the chosen raster DPI.
+  final int rasterWidth;
+  final int rasterHeight;
+
+  bool accepts(PrintPageData page) =>
+      page.widthPx > 0 &&
+      page.heightPx > 0 &&
+      page.widthPx <= rasterWidth &&
+      page.heightPx <= rasterHeight &&
+      (page.widthPx == rasterWidth || page.heightPx == rasterHeight) &&
+      page.rgba.length == page.widthPx * page.heightPx * 4;
 }
 
 /// Binds a printer configuration, page sequence, scale mode and copies to one
@@ -133,9 +143,7 @@ class PrintPlan {
   final int? documentSessionId;
   final String title;
 
-  /// Document-level print permission snapshot. The SDK cannot establish this
-  /// for real documents yet, so plans built from an opened document keep it
-  /// false and the Windows service refuses real output.
+  /// True only for a document authorized for the planned output quality.
   final bool printPermissionKnown;
 }
 

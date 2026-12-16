@@ -47,7 +47,6 @@ struct CapabilityData {
   bool color_supported = false;
   bool duplex = false;
   bool color = false;
-  bool print_permission_known = false;
   double option_width_mm = 0;
   double option_height_mm = 0;
   std::vector<uint8_t> devmode;
@@ -258,7 +257,6 @@ bool QueryCapabilities(const std::wstring& printer_id, bool landscape,
   data->color_supported = false;
   data->duplex = false;
   data->color = false;
-  data->print_permission_known = false;
   data->option_width_mm = data->paper_width_mm;
   data->option_height_mm = data->paper_height_mm;
   if (have_devmode && devmode != nullptr) {
@@ -323,7 +321,10 @@ bool ParsePlacements(const flutter::EncodableMap& arguments,
         !IntArg(*map, "xPx", &placement.x_px) ||
         !IntArg(*map, "yPx", &placement.y_px) ||
         !IntArg(*map, "widthPx", &placement.width_px) ||
-        !IntArg(*map, "heightPx", &placement.height_px)) {
+        !IntArg(*map, "heightPx", &placement.height_px) ||
+        !IntArg(*map, "rasterWidth", &placement.raster_width) ||
+        !IntArg(*map, "rasterHeight", &placement.raster_height) ||
+        placement.raster_width < 1 || placement.raster_height < 1) {
       return false;
     }
     placements->push_back(placement);
@@ -503,8 +504,6 @@ bool QueryResult(const flutter::EncodableMap& arguments,
       flutter::EncodableValue(data.duplex);
   map[flutter::EncodableValue("color")] =
       flutter::EncodableValue(data.color);
-  map[flutter::EncodableValue("printPermissionKnown")] =
-      flutter::EncodableValue(data.print_permission_known);
 
   flutter::EncodableMap paper;
   paper[flutter::EncodableValue("id")] =

@@ -3,11 +3,44 @@ import 'dart:isolate';
 
 import 'package:quirewise_pdf/quirewise_pdf.dart';
 
-enum _Operation { open, geometry, outline, text, render, documentBytes }
+enum _Operation {
+  open,
+  geometry,
+  content,
+  preferences,
+  labels,
+  outline,
+  text,
+  render,
+  documentBytes,
+}
 
 typedef _Request = (int, _Operation, Object?);
 typedef _Reply = (int, Object?);
-typedef _Pixels = (int, int, TransferableTypedData);
+typedef _Pixels = (
+  int,
+  int,
+  TransferableTypedData,
+  RasterDiagnostics?,
+  int,
+  bool,
+);
+
+// A RasterOperation owns FFI bindings that cannot cross isolate boundaries.
+// Borrow its process-wide ID. The caller releases it after the reply.
+class _WorkerOperation implements RasterOperation {
+  _WorkerOperation(this.id);
+  @override
+  final int id;
+  @override
+  RasterOperationState get state => RasterOperation.stateById(id);
+  @override
+  int? get status => QuirewiseBindings.tryLoad()?.operationState(id)?.status;
+  @override
+  RasterCancelResult cancel() => RasterOperation.cancelById(id);
+  @override
+  int release() => RasterOperation.releaseById(id);
+}
 
 /// The entire lifetime of a native document stays on one isolate. A single
 /// serial inbox also keeps search and rendering from racing on its handle.
@@ -93,8 +126,17 @@ class DocumentWorker implements DocumentSource {
       _call(_Operation.geometry, (start, end));
 
   @override
-  Future<PageInfo> pageInfo(int page) async =>
-      (await geometry(page, page + 1)).single;
+  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
+    if (detectContent) return _call<PageInfo>(_Operation.content, page);
+    return (await geometry(page, page + 1)).single;
+  }
+
+  @override
+  Future<ViewerPreferences?> viewerPreferences() =>
+      _call(_Operation.preferences);
+
+  @override
+  Future<PageLabels?> pageLabels() => _call(_Operation.labels);
 
   @override
   Future<List<OutlineEntry>> outline() => _call(_Operation.outline);
@@ -106,15 +148,19 @@ class DocumentWorker implements DocumentSource {
   Future<int?> documentBytes() => _call(_Operation.documentBytes);
 
   @override
-  Future<Raster> rasterize(RasterRequest request) async {
-    final (width, height, pixels) = await _call<_Pixels>(
-      _Operation.render,
-      request,
-    );
+  Future<Raster> rasterize(
+    RasterRequest request, {
+    RasterOperation? operation,
+  }) async {
+    final (width, height, pixels, diagnostics, skipped, truncated) =
+        await _call<_Pixels>(_Operation.render, (request, operation?.id));
     return Raster(
       width: width,
       height: height,
       rgba: pixels.materialize().asUint8List(),
+      diagnostics: diagnostics,
+      opsSkipped: skipped,
+      truncated: truncated,
     );
   }
 
@@ -150,6 +196,12 @@ Future<void> _serve(SendPort replies) async {
             value = <PageInfo>[
               for (var i = start; i < end; i++) await source.pageInfo(i),
             ];
+          case _Operation.content:
+            value = await source.pageInfo(data as int, detectContent: true);
+          case _Operation.preferences:
+            value = await source.viewerPreferences();
+          case _Operation.labels:
+            value = await source.pageLabels();
           case _Operation.outline:
             value = await source.outline();
           case _Operation.text:
@@ -157,11 +209,20 @@ Future<void> _serve(SendPort replies) async {
           case _Operation.documentBytes:
             value = source.documentBytes;
           case _Operation.render:
-            final raster = await source.rasterize(data as RasterRequest);
+            final (request, operationId) = data as (RasterRequest, int?);
+            final raster = await source.rasterize(
+              request,
+              operation: operationId == null
+                  ? null
+                  : _WorkerOperation(operationId),
+            );
             value = (
               raster.width,
               raster.height,
               TransferableTypedData.fromList([raster.rgba]),
+              raster.diagnostics,
+              raster.opsSkipped,
+              raster.truncated,
             );
         }
         replies.send((id, value));

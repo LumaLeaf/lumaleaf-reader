@@ -54,7 +54,7 @@ std::shared_ptr<PrintJob> PrintJob::Start(PrintJobOptions options,
     return fail(L"too_many_pages");
   }
   for (size_t index = 0; index < options.placements.size(); ++index) {
-    const auto& page = options.placements[index];
+    auto& page = options.placements[index];
     if (page.placement_index < 0 ||
         static_cast<size_t>(page.placement_index) != index) {
       return fail(L"invalid_placement_order");
@@ -63,9 +63,16 @@ std::shared_ptr<PrintJob> PrintJob::Start(PrintJobOptions options,
         page.width_px > kMaxDimension || page.height_px > kMaxDimension) {
       return fail(L"invalid_page_size");
     }
-    const size_t pixels =
-        static_cast<size_t>(page.width_px) *
-        static_cast<size_t>(page.height_px);
+    if (page.raster_width == 0 && page.raster_height == 0) {
+      page.raster_width = page.width_px;
+      page.raster_height = page.height_px;
+    }
+    if (page.raster_width <= 0 || page.raster_height <= 0 ||
+        page.raster_width > page.width_px || page.raster_height > page.height_px) {
+      return fail(L"invalid_page_size");
+    }
+    const size_t pixels = static_cast<size_t>(page.raster_width) *
+                          static_cast<size_t>(page.raster_height);
     if (pixels > kMaxPagePixels) return fail(L"page_budget_exceeded");
   }
   auto job = std::shared_ptr<PrintJob>(new PrintJob(std::move(options)));
@@ -219,8 +226,7 @@ bool PrintJob::RenderPlacement(const PendingPage& page, HDC dc,
     return false;
   }
   const auto& placement = options_.placements[page.placement_index];
-  if (page.width_px != placement.width_px ||
-      page.height_px != placement.height_px) {
+  if (!placement.Accepts(page.width_px, page.height_px)) {
     *error = L"page_size_mismatch";
     return false;
   }
@@ -304,7 +310,7 @@ bool PrintJob::EnqueuePage(int placement_index, int width_px, int height_px,
     return fail(L"placement_order");
   }
   const auto& placement = options_.placements[placement_index];
-  if (width_px != placement.width_px || height_px != placement.height_px) {
+  if (!placement.Accepts(width_px, height_px)) {
     return fail(L"page_size_mismatch");
   }
   const size_t pixels =
