@@ -103,6 +103,20 @@ def main() -> None:
     ):
         require(expected in iss, f"missing installer contract: {expected}")
 
+    # A negative shell icon index selects the embedded resource by ID.
+    runner = ROOT / "windows" / "runner"
+    require(
+        re.search(r"#define\s+IDI_PDF_DOCUMENT\s+102\b", read(runner / "resource.h"))
+        and re.search(r'IDI_PDF_DOCUMENT\s+ICON\s+"resources\\\\pdf_document\.ico"',
+                      read(runner / "Runner.rc"))
+        and any(
+            r"\LumaLeaf.Reader.PDF\DefaultIcon" in line
+            and r'ValueData: """{app}\{#ReaderExe}"",-102"' in line
+            for line in lines
+        ),
+        "the PDF file association must select the embedded document icon",
+    )
+
     run = re.search(r"\[Run\]\s*(.*?)(?:\n\[|\Z)", iss, re.S)
     require(run is not None, "the [Run] section is missing")
     require(

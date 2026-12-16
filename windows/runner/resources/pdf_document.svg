@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <title>LumaLeaf Reader PDF document</title>
+  <defs>
+    <linearGradient id="paper" x2="0" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#f2f4f8"/>
+    </linearGradient>
+    <linearGradient id="label" x2="0" y2="1">
+      <stop stop-color="#e84b16"/>
+      <stop offset="1" stop-color="#cb3d0b"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#paper)" stroke="#9da6b2" stroke-width="4"
+        d="M34 158V30Q34 10 54 10H171Q177 10 182 15L217 50Q222 55 222 61V158Z"/>
+  <path fill="#d1d8e1" d="M174 12Q178 13 181 16L216 51Q219 54 220 58H190Q174 58 174 42Z"/>
+  <g transform="translate(67 33) scale(1.03)">
+    <path fill="#cb3d0b" d="M6 18C21 18 34 22 44 31C32 45 27 63 30 80C12 68 6 48 6 18Z"/>
+    <path fill="#e84b16" d="M37 86C31 49 50 17 94 6C95 53 82 83 44 93L76 31Z"/>
+    <path fill="#ff9460" d="M37 86L76 31C67 57 58 77 44 93Z"/>
+  </g>
+  <path fill="url(#label)" d="M32 152H224V226Q224 248 202 248H54Q32 248 32 226Z"/>
+  <g fill="white" fill-rule="evenodd">
+    <path d="M56 173H79C107 173 107 210 79 210H70V227H56Z M70 184V199H78C89 199 89 184 78 184Z"/>
+    <path d="M107 173H127C165 173 165 227 127 227H107Z M121 185V215H127C146 215 146 185 127 185Z"/>
+    <path d="M164 173H202V185H178V195H199V207H178V227H164Z"/>
+  </g>
+</svg>

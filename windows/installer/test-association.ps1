@@ -97,8 +97,11 @@ function Assert-Association([string]$Directory, [string]$Step) {
     if ((Get-Value "$testRoot\Classes\LumaLeaf.Reader.PDF\shell\open\command" '') -ne "`"$exe`" `"%1`"") {
         throw "$Step did not write a quoted open command for $exe."
     }
-    if ((Get-Value "$testRoot\Classes\LumaLeaf.Reader.PDF\DefaultIcon" '') -ne "`"$exe`",0") {
-        throw "$Step did not write a quoted icon for $exe."
+    if ((Get-Value "$testRoot\Capabilities" 'ApplicationIcon') -ne "`"$exe`",0") {
+        throw "$Step did not preserve the application icon for $exe."
+    }
+    if ((Get-Value "$testRoot\Classes\LumaLeaf.Reader.PDF\DefaultIcon" '') -ne "`"$exe`",-102") {
+        throw "$Step did not register the PDF document icon for $exe."
     }
     if ($null -eq (Get-Value "$testRoot\Classes\.pdf\OpenWithProgids" 'LumaLeaf.Reader.PDF')) {
         throw "$Step did not add the Open with candidate."

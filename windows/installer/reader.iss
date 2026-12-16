@@ -104,7 +104,7 @@ Name: "{userdesktop}\{#ReaderName}"; Filename: "{app}\{#ReaderExe}"; WorkingDir:
 ; Every value stays optional through the "openwith" task; cleanup is done in
 ; [Code] only while this installation still owns the command.
 Root: HKCU; Subkey: "{#ClassesRoot}\LumaLeaf.Reader.PDF"; ValueType: string; ValueName: ""; ValueData: "PDF document"; Tasks: openwith
-Root: HKCU; Subkey: "{#ClassesRoot}\LumaLeaf.Reader.PDF\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#ReaderExe}"",0"; Tasks: openwith
+Root: HKCU; Subkey: "{#ClassesRoot}\LumaLeaf.Reader.PDF\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#ReaderExe}"",-102"; Tasks: openwith
 Root: HKCU; Subkey: "{#ClassesRoot}\LumaLeaf.Reader.PDF\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#ReaderExe}"" ""%1"""; Tasks: openwith
 Root: HKCU; Subkey: "{#ClassesRoot}\.pdf\OpenWithProgids"; ValueType: string; ValueName: "LumaLeaf.Reader.PDF"; ValueData: ""; Tasks: openwith
 Root: HKCU; Subkey: "{#RegisteredApplicationsRoot}"; ValueType: string; ValueName: "LumaLeaf Reader"; ValueData: "{#CapabilitiesRoot}"; Tasks: openwith
