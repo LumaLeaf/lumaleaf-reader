@@ -9,6 +9,8 @@ import 'package:lumaleaf_reader/reader/recents.dart';
 import 'package:lumaleaf_reader/reader/start_screen.dart';
 import 'package:lumaleaf_shell/shell.dart';
 
+import 'wait_for_save.dart';
+
 RecentEntry _entry(
   String path, {
   required String title,
@@ -247,6 +249,7 @@ void main() {
     await tester.tap(find.text('收藏'));
     await settle(tester, turns: 2);
     expect(find.text('Moon.pdf'), findsOneWidget);
+    await waitForSave(tester, RecentsStore.saved);
     final hidden = await tester.runAsync(RecentsStore.load);
     expect(hidden!.single.hidden, isTrue);
     await settle(tester);
@@ -266,6 +269,7 @@ void main() {
     await tester.tap(find.text('忘记'));
     await settle(tester, turns: 8);
     expect(find.text('Moon.pdf'), findsNothing);
+    await waitForSave(tester, RecentsStore.saved);
     final forgotten = await tester.runAsync(RecentsStore.load);
     expect(forgotten, isEmpty);
 

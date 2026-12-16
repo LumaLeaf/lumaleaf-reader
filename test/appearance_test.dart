@@ -6,6 +6,8 @@ import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:lumaleaf_reader/reader/appearance.dart';
 import 'package:lumaleaf_reader/reader/update_schedule.dart';
 
+import 'wait_for_save.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
@@ -90,7 +92,7 @@ void main() {
       await tester.tap(find.text('完成'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      await waitForWrites(tester, prefs);
+      await waitForSave(tester, prefs.saved);
     },
     skip: !Platform.isWindows,
   );
@@ -134,7 +136,7 @@ void main() {
       expect(prefs.density, 1.15);
       await choose('完成');
       expect(find.text('外观设置'), findsNothing);
-      await waitForWrites(tester, prefs);
+      await waitForSave(tester, prefs.saved);
       await tester.runAsync(() async {
         final other = Appearance(file: file);
         addTearDown(other.dispose);
@@ -148,19 +150,7 @@ void main() {
       await choose('恢复默认');
       expect(prefs.colors, InkColors.light);
       await choose('完成');
-      await waitForWrites(tester, prefs);
+      await waitForSave(tester, prefs.saved);
     },
   );
-}
-
-Future<void> waitForWrites(WidgetTester tester, Appearance prefs) async {
-  var complete = false;
-  prefs.saved.then((_) => complete = true);
-  for (var turn = 0; !complete && turn < 100; turn++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 5)),
-    );
-    await tester.pump();
-  }
-  expect(complete, isTrue);
 }

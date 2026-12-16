@@ -8,6 +8,8 @@ import 'package:lumaleaf_reader/reader/reader_page.dart';
 import 'package:lumaleaf_reader/reader/recents.dart';
 import 'package:lumaleaf_reader/reader/start_screen.dart';
 
+import 'wait_for_save.dart';
+
 RecentEntry _entry(
   String path, {
   required String title,
@@ -230,6 +232,7 @@ void main() {
       expect(a.existsSync(), isTrue);
       expect(b.existsSync(), isTrue);
 
+      await waitForSave(tester, RecentsStore.saved);
       final afterClear = await tester.runAsync(RecentsStore.load);
       expect(afterClear, hasLength(3));
       final savedA = afterClear!.firstWhere((entry) => entry.path == a.path);
@@ -267,6 +270,7 @@ void main() {
       await settle(tester, turns: 10);
       expect(find.byType(StartScreen), findsOneWidget);
       expect(find.text('a.pdf'), findsNothing);
+      await waitForSave(tester, RecentsStore.saved);
       final afterClose = await tester.runAsync(RecentsStore.load);
       expect(
         afterClose!.firstWhere((entry) => entry.path == a.path).hidden,
