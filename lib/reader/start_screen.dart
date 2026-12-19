@@ -8,6 +8,7 @@ import 'package:lumaleaf_design/lumaleaf_design.dart';
 
 import 'home_cover.dart';
 import 'file_operations.dart';
+import 'leaf_scrollbar.dart';
 import 'recents.dart';
 
 enum _Sort {
@@ -254,7 +255,15 @@ class _StartScreenState extends State<StartScreen> {
               ? 28.0
               : box.maxWidth * .055;
           final width = math.min(1260.0, box.maxWidth - 2 * gap);
-          final layout = _Columns(width, box.maxWidth);
+          // The scrollbar has its own gutter beside the rows instead of
+          // painting over the trailing actions.
+          const scrollbar = EdgeInsetsDirectional.only(
+            end: LeafScrollbar.gutter,
+          );
+          final layout = _Columns(
+            math.max(0.0, width - LeafScrollbar.gutter),
+            box.maxWidth,
+          );
           final grid = _gridLayout(layout);
           final listHeight = (.098 * size.height).clamp(74.0, 92.0) * density;
           return Focus(
@@ -273,14 +282,19 @@ class _StartScreenState extends State<StartScreen> {
                 child: Column(
                   children: [
                     SizedBox(height: top),
-                    _toolbar(layout, matches),
+                    Padding(
+                      padding: scrollbar,
+                      child: _toolbar(layout, matches),
+                    ),
                     const SizedBox(height: 8),
-                    if (matches.isNotEmpty) _header(layout),
+                    if (matches.isNotEmpty)
+                      Padding(padding: scrollbar, child: _header(layout)),
                     Expanded(
                       child: matches.isEmpty
                           ? _empty()
-                          : Scrollbar(
+                          : LeafScrollbar(
                               controller: _scroll,
+                              colors: c,
                               child: widget.grid
                                   ? _grid(layout, matches, grid)
                                   : ListView.builder(
