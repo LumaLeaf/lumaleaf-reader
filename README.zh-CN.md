@@ -2,9 +2,9 @@
 
 <h1 align="center">LumaLeaf Reader</h1>
 <p align="center">一款为 Windows 设计的 PDF 阅读器。放大细节、切换标签或重新打开文档，都能接着上次的位置读下去。</p>
-<p align="center"><strong><a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.5/lumaleaf-reader-v0.2.5-win-x64-setup.exe">下载 Windows x64 安装版</a></strong> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.5/lumaleaf-reader-v0.2.5-win-x64.zip">便携 ZIP</a> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/latest">发行说明</a> · <a href="README.md">English</a></p>
+<p align="center"><strong><a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.6/lumaleaf-reader-v0.2.6-win-x64-setup.exe">下载 Windows x64 安装版</a></strong> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.6/lumaleaf-reader-v0.2.6-win-x64.zip">便携 ZIP</a> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/latest">发行说明</a> · <a href="README.md">English</a></p>
 
-阅读器采用简体中文界面，无需账号，可离线阅读。v0.2.5 尚未签名，Windows 可能提示无法验证发布者。
+阅读器采用简体中文界面，无需账号，可离线阅读。v0.2.6 尚未签名，Windows 可能提示无法验证发布者。
 
 ## 开始阅读
 
