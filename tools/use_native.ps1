@@ -26,7 +26,7 @@ if ($Fetch) {
 [IO.File]::WriteAllText($pubspec, $refs.Replace($yaml, '${1}' + $Version + '${2}'), $utf8)
 [IO.File]::WriteAllText($file, $Version + "`n", $utf8)
 $updated = [IO.File]::ReadAllText($pubspec, $utf8)
-$pinned = [regex]::Matches($updated, '(?m)^ +ref: (native-v0\.2\.\S+)$')
+$pinned = [regex]::Matches($updated, '(?m)^ +ref: (native-v0\.2\.\S+)\r?$')
 if ($pinned.Count -ne 1 -or $pinned[0].Groups[1].Value -cne $Version) {
     throw 'The Quirewise PDF dependency was not updated exactly once.'
 }
