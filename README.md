@@ -2,9 +2,9 @@
 
 <h1 align="center">LumaLeaf Reader</h1>
 <p align="center">A PDF reader for Windows that keeps your place as you zoom, switch tabs, and come back later.</p>
-<p align="center"><strong><a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.6/lumaleaf-reader-v0.2.6-win-x64-setup.exe">Install for Windows x64</a></strong> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.6/lumaleaf-reader-v0.2.6-win-x64.zip">Portable ZIP</a> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/latest">Release notes</a> · <a href="README.zh-CN.md">简体中文</a></p>
+<p align="center"><strong><a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.7/lumaleaf-reader-v0.2.7-win-x64-setup.exe">Install for Windows x64</a></strong> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/download/v0.2.7/lumaleaf-reader-v0.2.7-win-x64.zip">Portable ZIP</a> · <a href="https://github.com/LumaLeaf/lumaleaf-reader/releases/latest">Release notes</a> · <a href="README.zh-CN.md">简体中文</a></p>
 
-Reader runs offline without an account. The interface is in Simplified Chinese. Version 0.2.6 is unsigned, so Windows may show a publisher warning.
+Reader runs offline without an account. The interface is in Simplified Chinese. Version 0.2.7 is unsigned, so Windows may show a publisher warning.
 
 ## Start reading
 
