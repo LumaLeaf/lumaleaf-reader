@@ -103,6 +103,41 @@ def main() -> None:
     ):
         require(expected in iss, f"missing installer contract: {expected}")
 
+    files = re.search(r"\[Files\]\s*(.*?)(?:\n\[|\Z)", iss, re.S)
+    require(files is not None, "the [Files] section is missing")
+    payload = [
+        line.strip()
+        for line in files.group(1).splitlines()
+        if line.strip()
+        and not line.strip().startswith(";")
+        and not line.strip().startswith("#")
+    ]
+    require(
+        any(
+            r'Source: "{#ReleaseDir}\data\*"; DestDir: "{app}\data";'
+            r" Flags: ignoreversion recursesubdirs createallsubdirs" in line
+            for line in payload
+        ),
+        "the whole data directory must be installed recursively so "
+        "data/licenses/quirewise/NOTICES.txt and the other license files are kept",
+    )
+    require(
+        not any("Excludes:" in line and "\\data\\" in line for line in payload),
+        "the installer must not exclude files from the data license tree",
+    )
+    build = read(ROOT / "windows" / "installer" / "build.ps1")
+    package = read(ROOT / "tools" / "package_release.ps1")
+    require(
+        "data/licenses/quirewise/NOTICES.txt" in build
+        and "third_party/quirewise/NOTICES.txt" in build,
+        "the installer build must compare the staged NOTICES.txt with the verified upstream file",
+    )
+    require(
+        "data/licenses/quirewise/NOTICES.txt" in package
+        and "data/licenses/MIT.txt" in package,
+        "release packaging must require the Quirewise NOTICES.txt and the existing license files",
+    )
+
     # A negative shell icon index selects the embedded resource by ID.
     runner = ROOT / "windows" / "runner"
     require(

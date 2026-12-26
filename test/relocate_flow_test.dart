@@ -5,7 +5,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/main.dart';
 import 'package:lumaleaf_reader/reader/recents.dart';
 import 'package:lumaleaf_reader/reader/start_screen.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -148,6 +147,6 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       await settle(tester, turns: 20);
     },
-    skip: QuirewiseBindings.tryLoad() == null,
+    skip: !Platform.environment.containsKey('QUIREWISE_DLL'),
   );
 }

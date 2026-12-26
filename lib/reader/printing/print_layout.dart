@@ -95,7 +95,7 @@ class PrintLayoutEngine {
 
   PrintLayoutResult layout({
     required PrinterCapabilities capabilities,
-    required PageInfo page,
+    required PageGeometry page,
     required PrintScaleMode mode,
     required int placementIndex,
     required int documentPage,
@@ -205,6 +205,46 @@ class PrintLayoutEngine {
   }
 }
 
+/// Scale for a real output raster that must fit [placement]'s planned raster
+/// box. ABI 3 derives both bitmap dimensions from `scale` and rounds each up,
+/// so the smaller of the two fit ratios keeps neither dimension above the
+/// planned box (and therefore never above the planned raster DPI).
+double printRasterScale(PrintPagePlacement placement, PageGeometry page) {
+  if (page.width <= 0 || page.height <= 0) return 1;
+  return math.min(
+    placement.rasterWidth / page.width,
+    placement.rasterHeight / page.height,
+  );
+}
+
+/// Scale for the on-screen preview bitmap of [page].
+///
+/// [desiredWidth] and [desiredHeight] bound the preview box in pixels. A
+/// `PRINT` preview of a reduced-quality document is additionally capped at
+/// [PrintPolicy.reducedQualityMaxScale]; a `VIEW` preview is never restricted
+/// by print permission. The result is positive and never exceeds the planned
+/// raster box.
+double previewRasterScale({
+  required PageGeometry page,
+  required PrintPagePlacement placement,
+  required int desiredWidth,
+  required int desiredHeight,
+  required RasterPurpose purpose,
+  required PrintPermission permission,
+}) {
+  if (page.width <= 0 || page.height <= 0) return 1;
+  final boxWidth = math.max(1, math.min(desiredWidth, placement.rasterWidth));
+  var scale = math.min(
+    math.min(boxWidth / page.width, placement.rasterHeight / page.height),
+    math.max(1, desiredHeight) / page.height,
+  );
+  if (purpose == RasterPurpose.print &&
+      permission == PrintPermission.reducedQuality) {
+    scale = math.min(scale, PrintPolicy.reducedQualityMaxScale);
+  }
+  return scale;
+}
+
 /// Builds the immutable output plan for a list of 0-based document pages.
 /// Only the selected pages are asked for geometry. A failure on any page
 /// returns an error naming that page and no plan, so O never submits a
@@ -243,7 +283,7 @@ Future<PrintPlanBuildResult> buildPrintPlan({
   final overflowPages = <int>[];
   for (var index = 0; index < ordered.length; index++) {
     final page = ordered[index];
-    final PageInfo geometry;
+    final PageGeometry geometry;
     try {
       geometry = await session.pageInfo(page);
     } catch (_) {
@@ -256,7 +296,7 @@ Future<PrintPlanBuildResult> buildPrintPlan({
       placementIndex: index,
       documentPage: page,
       rasterDpi:
-          session.printPermission == DocumentPrintPermission.reducedQuality
+          session.printPermission == PrintPermission.reducedQuality
           ? math.min(rasterDpi ?? restrictedPrintDpi, restrictedPrintDpi)
           : rasterDpi,
     );

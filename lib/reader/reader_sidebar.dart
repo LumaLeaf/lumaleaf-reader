@@ -1,10 +1,10 @@
 import 'dart:async';
 
-import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 
+import 'document_contract.dart';
 import 'reader_controller.dart';
 import 'reader_page.dart';
 
@@ -188,6 +188,10 @@ class _TocPane extends StatelessWidget {
       itemBuilder: (context, index) {
         final entry = entries[index];
         final active = entry.pageIndex == controller.page;
+        // ABI 3 keeps a missing or undecodable title null, while an empty
+        // title stays ''. Show an explicit placeholder instead of inventing a
+        // title or rendering a blank, unclickable-looking row.
+        final title = entry.title ?? '（无标题）';
         return InkWell(
           onTap: entry.hasDestination ? () => onJump(entry.pageIndex) : null,
           child: Container(
@@ -197,7 +201,7 @@ class _TocPane extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    entry.title,
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: T.ui12.copyWith(

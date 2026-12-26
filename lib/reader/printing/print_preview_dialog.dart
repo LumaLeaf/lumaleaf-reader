@@ -7,6 +7,7 @@ import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 import '../../platform/printing/print_contract.dart';
+import '../document_contract.dart';
 import '../document_session.dart';
 import 'page_range.dart';
 import 'print_layout.dart';
@@ -71,13 +72,13 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
   String? _previewError;
   ui.Image? _previewImage;
   PrintPageLayout? _previewLayout;
-  PageInfo? _previewInfo;
+  PageGeometry? _previewInfo;
   int _previewToken = 0;
-  RasterOperation? _previewOperation;
-  RasterOperation? _outputOperation;
+  RenderOperation? _previewOperation;
+  RenderOperation? _outputOperation;
   bool _previewComplete = false;
   bool get _restricted =>
-      widget.session.printPermission == DocumentPrintPermission.reducedQuality;
+      widget.session.printPermission == PrintPermission.reducedQuality;
   int get _rasterDpi => _restricted ? restrictedPrintDpi : standardPrintDpi;
 
   _PrintPhase _phase = _PrintPhase.editing;
@@ -403,16 +404,26 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         widthPx = math.max(1, (info.width * heightPx / info.height).round());
       }
       final placement = initial.layout!.placement;
+      final canPrint = widget.session.canPrint;
+      // Denied and unknown sessions may only render a VIEW preview. Never
+      // ask the engine for PRINT unless the session explicitly allows it.
+      final previewPurpose = canPrint
+          ? RasterPurpose.print
+          : RasterPurpose.view;
+      final scale = previewRasterScale(
+        page: info,
+        placement: placement,
+        desiredWidth: widthPx,
+        desiredHeight: heightPx,
+        purpose: previewPurpose,
+        permission: widget.session.printPermission,
+      );
       final raster = await _renderPrintPage(
+        page,
         RasterRequest(
-          page: page,
-          scale: widthPx / info.width,
-          outWidth: math.min(widthPx, placement.rasterWidth),
-          outHeight: math.min(heightPx, placement.rasterHeight),
-          purpose: widget.session.canPrint
-              ? RasterPurpose.print
-              : RasterPurpose.legacy,
-          maxPixels: previewMaxPixels + 1600,
+          scale: scale,
+          purpose: previewPurpose,
+          maxPixels: previewMaxPixels + 4096,
         ),
         preview: true,
       );
@@ -434,7 +445,13 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
       setState(() {
         _previewImage?.dispose();
         _previewImage = image;
-        _previewComplete = widget.session.canPrint && raster.isComplete;
+        // A VIEW raster is never evidence that printing is allowed; only a
+        // complete PRINT raster from an authorized session can be published.
+        _previewComplete =
+            canPrint &&
+            previewPurpose == RasterPurpose.print &&
+            raster.purpose == RasterPurpose.print &&
+            raster.isComplete;
         _previewInfo = info;
         _previewLayout = latest.isValid ? latest.layout : null;
         _previewError = latest.error;
@@ -449,7 +466,8 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
     }
   }
 
-  Future<Raster> _renderPrintPage(
+  Future<DocumentRaster> _renderPrintPage(
+    int page,
     RasterRequest request, {
     required bool preview,
   }) async {
@@ -460,7 +478,11 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
       _outputOperation = operation;
     }
     try {
-      return await widget.session.rasterize(request, operation: operation);
+      return await widget.session.rasterize(
+        page,
+        request,
+        operation: operation,
+      );
     } finally {
       if (identical(_previewOperation, operation)) _previewOperation = null;
       if (identical(_outputOperation, operation)) _outputOperation = null;
@@ -468,8 +490,8 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
     }
   }
 
-  Future<ui.Image> _imageFromRaster(Raster raster) async {
-    final buffer = await ui.ImmutableBuffer.fromUint8List(raster.rgba);
+  Future<ui.Image> _imageFromRaster(DocumentRaster raster) async {
+    final buffer = await ui.ImmutableBuffer.fromUint8List(raster.pixels);
     final descriptor = ui.ImageDescriptor.raw(
       buffer,
       width: raster.width,
@@ -632,19 +654,20 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
       try {
         final info = await widget.session.pageInfo(placement.documentPage);
         if (!mounted || _disposed || _cancelRequested) break;
+        // Real output is always PRINT. `printRasterScale` keeps both bitmap
+        // dimensions inside the planned raster box, so a reduced-quality
+        // document never exceeds 150 dpi and neither mode exceeds its plan.
         final raster = await _renderPrintPage(
+          placement.documentPage,
           RasterRequest(
-            page: placement.documentPage,
-            scale: placement.rasterWidth / info.width,
-            outWidth: placement.rasterWidth,
-            outHeight: placement.rasterHeight,
+            scale: printRasterScale(placement, info),
             maxPixels: widget.layoutEngine.maxPagePixels,
             purpose: RasterPurpose.print,
           ),
           preview: false,
         );
         if (!mounted || _disposed || _cancelRequested) break;
-        if (!raster.isComplete) {
+        if (raster.purpose != RasterPurpose.print || !raster.isComplete) {
           throw PrintException(
             '第 ${placement.documentPage + 1} 页可能缺少内容，已停止打印。',
           );
@@ -654,7 +677,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
             placementIndex: index,
             widthPx: raster.width,
             heightPx: raster.height,
-            rgba: raster.rgba,
+            rgba: raster.pixels,
           ),
         );
         if (!mounted || _disposed) return;
@@ -1290,7 +1313,7 @@ class _PrintPreviewDialogState extends State<PrintPreviewDialog> {
         if (!widget.session.canPrint)
           _warning(
             colors,
-            widget.session.printPermission == DocumentPrintPermission.denied
+            widget.session.printPermission == PrintPermission.denied
                 ? '此文档禁止打印。你可以继续查看预览。'
                 : '当前无法确认此文档的打印权限，已停用真实输出。你可以继续查看预览。',
           )

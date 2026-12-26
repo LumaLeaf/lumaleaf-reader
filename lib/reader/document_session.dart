@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:quirewise_pdf/quirewise_pdf.dart';
 
+import 'document_contract.dart';
 import 'document_worker.dart';
 import 'mock_source.dart';
 
@@ -32,38 +33,34 @@ class DocumentSession {
   final int id;
   final DocumentSource _source;
   final DocumentInfo info;
-  final PageInfo _firstPage;
-  DocumentPrintPermission get printPermission => info.security.printPermission;
+  final PageGeometry _firstPage;
+  PrintPermission get printPermission => info.security.printPermission;
   bool get canPrint =>
-      printPermission == DocumentPrintPermission.allowed ||
-      printPermission == DocumentPrintPermission.reducedQuality;
+      printPermission == PrintPermission.allowed ||
+      printPermission == PrintPermission.reducedQuality;
 
-  RasterOperation? beginRender() {
+  RenderOperation? beginRender() {
     _ensureOpen();
-    if (_source is! DocumentWorker) return null;
-    final bindings = QuirewiseBindings.tryLoad();
-    if (bindings == null || !bindings.supportsCancel) return null;
-    return RasterOperation.begin(bindings: bindings);
+    return _source.beginRender();
   }
 
-  final Map<int, PageInfo> _pageInfos;
+  final Map<int, PageGeometry> _pageInfos;
   int _leases = 1; // one lease belongs to the controller while it is current
   bool _closing = false;
   Future<void>? _closeFuture;
 
   String get path => info.path;
   int get pageCount => info.pageCount;
-  PageInfo get firstPage => _firstPage;
+  PageGeometry get firstPage => _firstPage;
   bool get usingMock => _source is MockDocumentSource;
   bool get isOpen => !_closing && _source.isOpen;
   int get infoCount => _pageInfos.length;
   int get leaseCount => _leases;
 
-  PageInfo? cachedPageInfo(int page) => _pageInfos[page];
+  PageGeometry? cachedPageInfo(int page) => _pageInfos[page];
 
-  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
+  Future<PageGeometry> pageInfo(int page) async {
     _ensureOpen();
-    if (detectContent) return _source.pageInfo(page, detectContent: true);
     final cached = _pageInfos[page];
     if (cached != null) return cached;
     final info = await _source.pageInfo(page);
@@ -71,7 +68,12 @@ class DocumentSession {
     return info;
   }
 
-  Future<List<PageInfo>> geometry(int start, int end) async {
+  Future<PageContentFlags> pageContentFlags(int page) {
+    _ensureOpen();
+    return _source.pageContentFlags(page);
+  }
+
+  Future<List<PageGeometry>> geometry(int start, int end) async {
     _ensureOpen();
     if (_source is DocumentWorker) {
       final batch = await _source.geometry(start, end);
@@ -90,42 +92,52 @@ class DocumentSession {
     return _source.outline();
   }
 
-  Future<PageText> pageText(int page) {
+  Future<List<SearchHit>> searchPage(
+    int page,
+    String query, {
+    int maxHits = 300,
+  }) {
     _ensureOpen();
-    return _source.pageText(page);
+    return _source.searchPage(page, query, maxHits: maxHits);
   }
 
-  Future<ViewerPreferences?> viewerPreferences() {
+  Future<ViewerPreferences> viewerPreferences() {
     _ensureOpen();
     return _source.viewerPreferences();
   }
 
-  Future<PageLabels?> pageLabels() {
+  Future<PageLabels> pageLabels() {
     _ensureOpen();
     return _source.pageLabels();
   }
 
-  Future<Raster> rasterize(
+  Future<DocumentRaster> rasterize(
+    int page,
     RasterRequest request, {
-    RasterOperation? operation,
+    RenderOperation? operation,
   }) {
     _ensureOpen();
-    return _source.rasterize(request, operation: operation);
+    final effective = operation == null
+        ? request
+        : RasterRequest(
+            purpose: request.purpose,
+            scale: request.scale,
+            maxPixels: request.maxPixels,
+            region: request.region,
+            allowTruncated: request.allowTruncated,
+            operationId: operation.id,
+          );
+    return _source.rasterize(page, effective);
   }
 
   /// Renders a display image at the requested [width]. Print jobs use
   /// [rasterize] with a print purpose and explicit pixel budget instead.
-  Future<Raster> rasterPage(int page, {required int width}) async {
+  Future<DocumentRaster> rasterPage(int page, {required int width}) async {
     _ensureOpen();
     final geometry = await pageInfo(page);
-    final scale = width / geometry.width;
     return _source.rasterize(
-      RasterRequest(
-        page: page,
-        scale: scale,
-        outWidth: width,
-        outHeight: (geometry.height * scale).round().clamp(1, 8192),
-      ),
+      page,
+      RasterRequest(scale: width / geometry.width),
     );
   }
 

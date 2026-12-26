@@ -10,24 +10,17 @@ import 'package:lumaleaf_design/lumaleaf_design.dart';
 /// Visible covers share Flutter's image cache. Never retain native PDF handles.
 typedef _CoverKey = ({String path, DateTime modified, int size});
 
-Future<Raster> _rasterizeCover(String path) async {
-  final source = QuirewiseDocumentSource(
-    repairLevel: QuirewiseRepairLevel.rebuildIndex,
+Future<RasterImage> _rasterizeCover(String path) async {
+  final document = QuirewiseDocument.open(
+    path,
+    repairLevel: RepairLevel.rebuildIndex,
   );
   try {
-    await source.open(path);
-    final info = await source.pageInfo(0);
+    final info = document.pageGeometry(0);
     final scale = math.min(390 / info.width, 520 / info.height);
-    return await source.rasterize(
-      RasterRequest(
-        page: 0,
-        scale: scale,
-        outWidth: (info.width * scale).ceil(),
-        outHeight: (info.height * scale).ceil(),
-      ),
-    );
+    return document.raster(0, request: RasterRequest(scale: scale));
   } finally {
-    if (source.isOpen) await source.close();
+    document.close();
   }
 }
 
@@ -53,7 +46,7 @@ class _CoverProvider extends ImageProvider<_CoverKey> {
     _queue = job.then<void>((_) {}, onError: (Object _) {});
     return OneFrameImageStreamCompleter(
       job.then((raster) async {
-        final buffer = await ui.ImmutableBuffer.fromUint8List(raster.rgba);
+        final buffer = await ui.ImmutableBuffer.fromUint8List(raster.pixels);
         final descriptor = ui.ImageDescriptor.raw(
           buffer,
           width: raster.width,

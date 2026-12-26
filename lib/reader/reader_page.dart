@@ -24,6 +24,33 @@ int pagePixelWidth({
   return math.min(sourceWidth * devicePixelRatio, limit).round().clamp(1, 8192);
 }
 
+/// Maps a highlight rectangle from PDF user space into the page bitmap.
+///
+/// [PageGeometry.userRectToDisplay] applies the effective crop origin, the
+/// page's own `/Rotate` and `/UserUnit` exactly once. The bitmap is already
+/// rendered in that display space, so the result is only scaled from display
+/// points to the bitmap's [width] and [height]. The reader's extra on-screen
+/// rotation stays on the enclosing [RotatedBox] and must not be applied here.
+Rect highlightRectInPage(
+  PageGeometry page,
+  PdfRect rect, {
+  required double width,
+  required double height,
+}) {
+  if (page.width <= 0 || page.height <= 0 || width <= 0 || height <= 0) {
+    return Rect.zero;
+  }
+  final display = page.userRectToDisplay(rect);
+  final sx = width / page.width;
+  final sy = height / page.height;
+  return Rect.fromLTWH(
+    display.x0 * sx,
+    display.y0 * sy,
+    display.width * sx,
+    display.height * sy,
+  );
+}
+
 /// 一页纸。按需向控制器要位图，未就绪时显示骨架。
 class ReaderPage extends StatelessWidget {
   const ReaderPage({
@@ -88,8 +115,9 @@ class ReaderPage extends StatelessWidget {
                 width: pixelWidth,
                 placeholder: _placeholder,
               ),
-              if (controller.highlight?.page == index)
+              if (first != null && controller.highlight?.page == index)
                 _highlight(
+                  first,
                   controller.highlight!.rect,
                   sourceWidth,
                   sourceHeight,
@@ -101,20 +129,26 @@ class ReaderPage extends StatelessWidget {
     );
   }
 
-  Widget _highlight(PdfRect rect, double width, double height) {
-    final first = controller.cachedPageInfo(index) ?? controller.firstPage;
-    if (first == null) return const SizedBox.shrink();
-    final sx = width / first.width;
-    final sy = height / first.height;
-    final left = rect.x0 * sx;
-    final top = (first.height - rect.y1) * sy;
-    final w = (rect.x1 - rect.x0) * sx;
-    final h = (rect.y1 - rect.y0) * sy;
+  Widget _highlight(
+    PageGeometry page,
+    PdfRect rect,
+    double width,
+    double height,
+  ) {
+    final mapped = highlightRectInPage(
+      page,
+      rect,
+      width: width,
+      height: height,
+    );
+    if (mapped.width <= 0 || mapped.height <= 0) {
+      return const SizedBox.shrink();
+    }
     return Positioned(
-      left: left,
-      top: top,
-      width: w.abs(),
-      height: h.abs(),
+      left: mapped.left,
+      top: mapped.top,
+      width: mapped.width,
+      height: mapped.height,
       child: Container(
         decoration: BoxDecoration(
           color: colors.hitCurrent.withValues(alpha: 0.42),

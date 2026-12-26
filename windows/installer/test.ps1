@@ -17,6 +17,11 @@ $new = (Resolve-Path -LiteralPath $NewSourceDir).Path
 $oldVersion = (Get-Item -LiteralPath "$old/lumaleaf_reader.exe").VersionInfo.ProductVersion
 $newVersion = (Get-Item -LiteralPath "$new/lumaleaf_reader.exe").VersionInfo.ProductVersion
 if ([version]$oldVersion -ge [version]$newVersion) { throw 'Expected two ascending reader versions.' }
+$native = (Get-Content -LiteralPath "$PSScriptRoot/../../native-version.txt" -Raw).Trim()
+if ((@('native-v0.2.7', 'native-v0.2.8') -ccontains $native) -and
+    -not (Test-Path -LiteralPath "$new/data/licenses/quirewise/NOTICES.txt" -PathType Leaf)) {
+    throw "The new build is missing data/licenses/quirewise/NOTICES.txt for $native."
+}
 $workspace = (New-Item -ItemType Directory -Path "$PSScriptRoot/../../build/installer-qa/Run $([guid]::NewGuid())").FullName
 $app = Join-Path $workspace 'Reader Test'
 $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
@@ -46,6 +51,20 @@ function Assert-TestPayload([string]$Source) {
             throw "Payload mismatch for $file"
         }
     }
+    foreach ($file in @('data/licenses/LICENSE', 'data/licenses/NOTICE', 'data/licenses/MIT.txt')) {
+        if ((Get-FileHash -LiteralPath "$Source/$file").Hash -ne (Get-FileHash -LiteralPath "$app/$file").Hash) {
+            throw "License payload mismatch for $file"
+        }
+    }
+    $sourceNotices = "$Source/data/licenses/quirewise/NOTICES.txt"
+    $appNotices = "$app/data/licenses/quirewise/NOTICES.txt"
+    if ((Test-Path -LiteralPath $sourceNotices) -ne (Test-Path -LiteralPath $appNotices)) {
+        throw 'The installed Quirewise NOTICES.txt does not match the release.'
+    }
+    if ((Test-Path -LiteralPath $sourceNotices) -and
+        ((Get-FileHash -LiteralPath $sourceNotices).Hash -ne (Get-FileHash -LiteralPath $appNotices).Hash)) {
+        throw 'The installed Quirewise NOTICES.txt differs from the release.'
+    }
     foreach ($file in @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll', 'unins000.exe', 'lumaleaf-installed.marker')) {
         if (-not (Test-Path -LiteralPath "$app/$file" -PathType Leaf)) { throw "Missing $file" }
     }
@@ -63,6 +82,9 @@ $sentinel = Join-Path $app 'keep-me.txt'
 Invoke-TestSetup $second 'upgrade'
 Assert-TestPayload $new
 Remove-Item -LiteralPath "$app/quirewise.dll"
+if (Test-Path -LiteralPath "$app/data/licenses/quirewise/NOTICES.txt") {
+    Remove-Item -LiteralPath "$app/data/licenses/quirewise/NOTICES.txt"
+}
 Invoke-TestSetup $second 'repair'
 Assert-TestPayload $new
 # Inno Setup exit code 7 indicates PrepareToInstall refused to continue.

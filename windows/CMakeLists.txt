@@ -72,9 +72,38 @@ endif()
 set(INSTALL_BUNDLE_DATA_DIR "${CMAKE_INSTALL_PREFIX}/data")
 set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}")
 
+# The Windows payload is built only from a reviewed Quirewise PDF Native
+# release. Keep this version table in step with tools/preview.py,
+# tools/fetch_native.ps1 and tools/package_release.ps1. native-v0.2.5/6 (ABI 2)
+# publish no NOTICES.txt; native-v0.2.7/8 (ABI 3) do. A tag outside this table
+# stops the build until its published layout has been reviewed.
+set(QUIREWISE_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/quirewise")
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../native-version.txt" QUIREWISE_NATIVE_TAG LIMIT_COUNT 1)
+string(STRIP "${QUIREWISE_NATIVE_TAG}" QUIREWISE_NATIVE_TAG)
+if(NOT QUIREWISE_NATIVE_TAG MATCHES "^native-v0\\.2\\.(0|[1-9][0-9]*)$")
+  message(FATAL_ERROR "Unsupported Quirewise PDF Native tag: ${QUIREWISE_NATIVE_TAG}")
+endif()
+set(QUIREWISE_NATIVE_PATCH "${CMAKE_MATCH_1}")
+if(QUIREWISE_NATIVE_PATCH LESS 5 OR QUIREWISE_NATIVE_PATCH GREATER 8)
+  message(FATAL_ERROR "Unreviewed Quirewise PDF Native release: ${QUIREWISE_NATIVE_TAG}")
+endif()
+
 # An SDK-only upgrade does not relink the runner. Stage the DLL on install.
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/quirewise/quirewise.dll"
-  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime OPTIONAL)
+# The DLL is required: a missing verified library must fail the build.
+install(FILES "${QUIREWISE_ASSET_DIR}/quirewise.dll"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)
+
+# The upstream NOTICES.txt is redistributed byte for byte next to the other
+# license texts. native-v0.2.7 and later do not build without it.
+if(QUIREWISE_NATIVE_PATCH GREATER_EQUAL 7)
+  install(FILES "${QUIREWISE_ASSET_DIR}/NOTICES.txt"
+    DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/licenses/quirewise" COMPONENT Runtime)
+else()
+  # Drop a stale copy when a previous build used a NOTICES-bearing release.
+  install(CODE "
+    file(REMOVE \"${INSTALL_BUNDLE_DATA_DIR}/licenses/quirewise/NOTICES.txt\")
+    " COMPONENT Runtime)
+endif()
 
 # Keep the update checker on the same version as the Windows executable,
 # including builds that override pubspec.yaml with --build-name.

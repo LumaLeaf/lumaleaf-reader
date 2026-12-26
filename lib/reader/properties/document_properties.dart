@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart';
 
+import '../document_contract.dart';
 import '../file_operations.dart';
 
 enum PropertyUnits { millimeters, inches }
@@ -12,8 +13,10 @@ enum PropertyUnits { millimeters, inches }
 enum PropertyFileStatus { loading, available, unavailable, notApplicable }
 
 /// Formats a page size from the geometry the SDK already cropped and rotated.
-/// Callers must never apply the page rotation a second time.
-String formatPageSize(PageInfo? page, {required bool inches}) {
+/// [PageGeometry.width] and [PageGeometry.height] are display points with
+/// `/CropBox`, `/Rotate` and `/UserUnit` already applied. Callers must never
+/// apply the page rotation or user unit a second time.
+String formatPageSize(PageGeometry? page, {required bool inches}) {
   if (page == null) return '不可用';
   if (inches) {
     final w = (page.width / 72).toStringAsFixed(2);
@@ -25,12 +28,15 @@ String formatPageSize(PageInfo? page, {required bool inches}) {
   return '$w × $h mm · ${formatOrientation(page)}';
 }
 
-String formatOrientation(PageInfo page) {
+String formatOrientation(PageGeometry page) {
   if (page.width > page.height) return '横向';
   if (page.width < page.height) return '纵向';
   return '方形';
 }
 
+/// Formats the repair count. The ABI 3 document always reports a concrete
+/// count; a null value is kept for callers that only render a pure value and
+/// must stay "unknown" rather than silently look like a clean open.
 String formatRepairCount(int? repairCount) {
   if (repairCount == null) return '未知';
   if (repairCount == 0) return '0 次';
@@ -72,9 +78,9 @@ String? _nonEmpty(String? value) {
 class DocumentPropertiesController extends ChangeNotifier {
   DocumentPropertiesController({
     required DocumentInfo? document,
-    required PageInfo? page,
+    required PageGeometry? page,
     required int pageIndex,
-    Future<PageInfo?> Function(int page)? pageLoader,
+    Future<PageGeometry?> Function(int page)? pageLoader,
     DocumentFileService? fileService,
   }) : _document = document,
        _page = page,
@@ -93,7 +99,7 @@ class DocumentPropertiesController extends ChangeNotifier {
   final DocumentInfo? _document;
   final DocumentFileService _fileService;
 
-  PageInfo? _page;
+  PageGeometry? _page;
   DiskFileInfo? _file;
   PropertyFileStatus _fileStatus = PropertyFileStatus.loading;
   PropertyUnits _units = PropertyUnits.millimeters;
@@ -105,7 +111,7 @@ class DocumentPropertiesController extends ChangeNotifier {
   int _currentPageIndex;
 
   DocumentInfo? get document => _document;
-  PageInfo? get page => _page;
+  PageGeometry? get page => _page;
   DiskFileInfo? get file => _file;
   PropertyFileStatus get fileStatus => _fileStatus;
   PropertyUnits get units => _units;
@@ -139,14 +145,15 @@ class DocumentPropertiesController extends ChangeNotifier {
   String? get encryptionLabel => switch (_document?.encrypted) {
     true => '已加密',
     false => '未加密',
-    null => null,
+    null => _document == null ? null : '未知',
   };
 
   String? get printLabel => switch (_document?.security.printPermission) {
-    DocumentPrintPermission.allowed => '允许',
-    DocumentPrintPermission.reducedQuality => '仅限低质量（最高 150 dpi）',
-    DocumentPrintPermission.denied => '禁止',
-    _ => null,
+    PrintPermission.allowed => '允许',
+    PrintPermission.reducedQuality => '仅限低质量（最高 150 dpi）',
+    PrintPermission.denied => '禁止',
+    PrintPermission.unknown => '未知',
+    null => null,
   };
 
   String get summary {
@@ -176,8 +183,8 @@ class DocumentPropertiesController extends ChangeNotifier {
   /// page information.
   Future<void> selectPage(
     int index, {
-    PageInfo? page,
-    Future<PageInfo?> Function(int page)? pageLoader,
+    PageGeometry? page,
+    Future<PageGeometry?> Function(int page)? pageLoader,
   }) async {
     if (_disposed) return;
     _pageGeneration++;
@@ -192,7 +199,7 @@ class DocumentPropertiesController extends ChangeNotifier {
 
   Future<void> _loadPage(
     int index,
-    Future<PageInfo?> Function(int page) loader,
+    Future<PageGeometry?> Function(int page) loader,
   ) async {
     final generation = ++_pageGeneration;
     _pageLoading = true;

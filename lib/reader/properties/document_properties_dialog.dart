@@ -5,15 +5,16 @@ import 'package:flutter/services.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart';
 
+import '../document_contract.dart';
 import '../file_operations.dart';
 import 'document_properties.dart';
 
 Future<void> showDocumentProperties(
   BuildContext context, {
   required DocumentInfo? document,
-  required PageInfo? page,
+  required PageGeometry? page,
   required int pageIndex,
-  Future<PageInfo?> Function(int page)? pageLoader,
+  Future<PageGeometry?> Function(int page)? pageLoader,
   DocumentFileService? fileService,
   required InkColors colors,
   required bool motion,
@@ -51,9 +52,9 @@ class DocumentPropertiesDialog extends StatefulWidget {
   });
 
   final DocumentInfo? document;
-  final PageInfo? page;
+  final PageGeometry? page;
   final int pageIndex;
-  final Future<PageInfo?> Function(int page)? pageLoader;
+  final Future<PageGeometry?> Function(int page)? pageLoader;
   final DocumentFileService? fileService;
   final InkColors colors;
   final bool motion;

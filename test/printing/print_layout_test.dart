@@ -2,9 +2,11 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_reader/platform/printing/print_contract.dart';
+import 'package:lumaleaf_reader/reader/document_contract.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/printing/print_layout.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
+import 'package:quirewise_pdf/quirewise_pdf.dart' as sdk show DocumentSession;
 
 PrinterCapabilities _caps({
   double margin = 5,
@@ -43,9 +45,9 @@ class _PageSource implements DocumentSource {
   _PageSource(
     this.pageCount, {
     this.failPage,
-    this.permission = DocumentPrintPermission.unknown,
+    this.permission = PrintPermission.unknown,
   });
-  final DocumentPrintPermission permission;
+  final PrintPermission permission;
   final int pageCount;
   final int? failPage;
   final asked = <int>[];
@@ -60,43 +62,102 @@ class _PageSource implements DocumentSource {
     return DocumentInfo(
       path: path,
       pageCount: pageCount,
-      security: DocumentSecurity(printPermission: permission),
+      repairCount: 0,
+      metadata: DocumentMetadata.unavailable,
+      security: SecurityInfo(
+        encryption: DocumentEncryption.none,
+        lockState: DocumentLockState.unlocked,
+        printPermission: permission,
+        session: sdk.DocumentSession.none,
+      ),
     );
   }
 
   @override
-  Future<ViewerPreferences?> viewerPreferences() async => null;
+  Future<ViewerPreferences> viewerPreferences() async => const ViewerPreferences(
+    hideToolbar: false,
+    hideMenubar: false,
+    hideWindowUi: false,
+    fitWindow: false,
+    displayDocTitle: false,
+    direction: 0,
+    printScalingNone: false,
+  );
 
   @override
-  Future<PageLabels?> pageLabels() async => null;
+  Future<PageLabels> pageLabels() async => const PageLabels([]);
 
   @override
-  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
+  Future<PageGeometry> pageInfo(int page) async {
     asked.add(page);
     if (page == failPage) {
       throw EngineException(EngineErrorCode.format, 'broken page');
     }
     return page.isEven
-        ? const PageInfo(index: 0, width: 595, height: 842, rotation: 0)
-        : const PageInfo(index: 0, width: 842, height: 595, rotation: 0);
+        ? PageGeometry(
+            index: page,
+            mediaBox: const PdfRect(0, 0, 595, 842),
+            cropBox: const PdfRect(0, 0, 595, 842),
+            hasCropBox: false,
+            rotation: 0,
+            width: 595,
+            height: 842,
+            userUnit: 1,
+          )
+        : PageGeometry(
+            index: page,
+            mediaBox: const PdfRect(0, 0, 595, 842),
+            cropBox: const PdfRect(0, 0, 595, 842),
+            hasCropBox: false,
+            rotation: 90,
+            width: 842,
+            height: 595,
+            userUnit: 1,
+          );
   }
 
   @override
-  Future<Raster> rasterize(
-    RasterRequest request, {
-    RasterOperation? operation,
-  }) async => Raster(
-    width: request.outWidth,
-    height: request.outHeight,
-    rgba: Uint8List(request.outWidth * request.outHeight * 4),
-  );
+  Future<PageContentFlags> pageContentFlags(int page) async =>
+      const PageContentFlags(
+        hasText: true,
+        hasVisibleText: true,
+        hasSearchableText: true,
+        hasTransparency: false,
+        unknownReason: 0,
+      );
+
+  @override
+  Future<DocumentRaster> rasterize(int page, RasterRequest request) async {
+    final geometry = await pageInfo(page);
+    final width = (geometry.width * request.scale).ceil();
+    final height = (geometry.height * request.scale).ceil();
+    return DocumentRaster(
+      width: width,
+      height: height,
+      pixels: Uint8List(width * height * 4),
+      purpose: request.purpose,
+      truncated: false,
+      opsApplied: 1,
+      opsSkipped: 0,
+      coverage: 1 | 2 | 4 | 8,
+      annotationsMissingAppearance: 0,
+      widgetsMissingAppearance: 0,
+      needsAppearances: false,
+    );
+  }
+
+  @override
+  RenderOperation? beginRender() => null;
 
   @override
   Future<List<OutlineEntry>> outline() async => const [];
 
   @override
-  Future<PageText> pageText(int page) async =>
-      PageText(page: page, runs: const []);
+  Future<List<SearchHit>> searchPage(
+    int page,
+    String query, {
+    int maxHits = 300,
+  }) async => const [];
 
   @override
   Future<void> close() async {
@@ -104,10 +165,28 @@ class _PageSource implements DocumentSource {
   }
 }
 
+double _effectivePrintDpi(
+  PrintPagePlacement placement,
+  PrinterCapabilities caps,
+) =>
+    placement.rasterWidth * caps.dpiX / placement.widthPx;
+
+double _sourceRasterDpi(PrintPagePlacement placement, PageGeometry page) =>
+    placement.rasterWidth / page.width * PrintPolicy.pointsPerInch;
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const engine = PrintLayoutEngine();
-  const a4 = PageInfo(index: 0, width: 595.28, height: 841.89, rotation: 0);
+  const a4 = PageGeometry(
+    index: 0,
+    mediaBox: PdfRect(0, 0, 595.28, 841.89),
+    cropBox: PdfRect(0, 0, 595.28, 841.89),
+    hasCropBox: false,
+    rotation: 0,
+    width: 595.28,
+    height: 841.89,
+    userUnit: 1,
+  );
 
   test(
     'P03 fit mode fills the printable area, centers and preserves aspect',
@@ -171,11 +250,15 @@ void main() {
     expect(a4Shrink.scale, closeTo(200 / 210, 1e-4));
     expect(a4Shrink.overflows, isFalse);
 
-    const small = PageInfo(
+    const small = PageGeometry(
       index: 0,
+      mediaBox: PdfRect(0, 0, 297.64, 419.53),
+      cropBox: PdfRect(0, 0, 297.64, 419.53),
+      hasCropBox: false,
+      rotation: 0,
       width: 297.64,
       height: 419.53,
-      rotation: 0,
+      userUnit: 1,
     );
     final smallShrink = engine
         .layout(
@@ -198,11 +281,15 @@ void main() {
   test(
     'landscape capabilities and landscape pages use the supplied geometry',
     () {
-      const landscapePage = PageInfo(
+      const landscapePage = PageGeometry(
         index: 0,
+        mediaBox: PdfRect(0, 0, 595.28, 841.89),
+        cropBox: PdfRect(0, 0, 595.28, 841.89),
+        hasCropBox: false,
+        rotation: 90,
         width: 841.89,
         height: 595.28,
-        rotation: 90,
+        userUnit: 1,
       );
       final layout = engine
           .layout(
@@ -279,7 +366,16 @@ void main() {
       engine
           .layout(
             capabilities: _caps(),
-            page: const PageInfo(index: 0, width: 0, height: 10, rotation: 0),
+            page: const PageGeometry(
+              index: 0,
+              mediaBox: PdfRect(0, 0, 0, 10),
+              cropBox: PdfRect(0, 0, 0, 10),
+              hasCropBox: false,
+              rotation: 0,
+              width: 0,
+              height: 10,
+              userUnit: 1,
+            ),
             mode: PrintScaleMode.fit,
             placementIndex: 0,
             documentPage: 0,
@@ -335,7 +431,7 @@ void main() {
 
     final knownSource = _PageSource(
       3,
-      permission: DocumentPrintPermission.allowed,
+      permission: PrintPermission.allowed,
     );
     final known = await DocumentSession.open(knownSource, 'x', id: 12);
     addTearDown(() async => known.release());
@@ -443,4 +539,181 @@ void main() {
       expect(unsupportedResult.isValid, isFalse);
     },
   );
+
+  test(
+    'reduced-quality plans keep source and physical print dpi at or below 150',
+    () async {
+      for (final dpi in [96.0, 300.0, 600.0]) {
+        for (final mode in PrintScaleMode.values) {
+          for (final pages in const [
+            [0],
+            [0, 1],
+          ]) {
+            final source = _PageSource(
+              2,
+              permission: PrintPermission.reducedQuality,
+            );
+            final session = await DocumentSession.open(source, 'x', id: 20);
+            try {
+              final built = await buildPrintPlan(
+                session: session,
+                capabilities: _caps(dpi: dpi),
+                documentPages: pages,
+                scaleMode: mode,
+                copies: 1,
+                duplex: false,
+                color: false,
+              );
+              expect(
+                built.isValid,
+                isTrue,
+                reason: 'dpi=$dpi mode=$mode pages=$pages',
+              );
+              final plan = built.plan!;
+              expect(plan.printPermissionKnown, isTrue);
+              final caps = _caps(dpi: dpi);
+              for (final placement in plan.placements) {
+                final page = await session.pageInfo(placement.documentPage);
+                final sourceDpi = _sourceRasterDpi(placement, page);
+                final printDpi = _effectivePrintDpi(placement, caps);
+                expect(
+                  sourceDpi,
+                  lessThanOrEqualTo(150.0 + 1e-6),
+                  reason: 'sampling dpi dpi=$dpi mode=$mode',
+                );
+                expect(
+                  printDpi,
+                  lessThanOrEqualTo(150.0 + 1e-6),
+                  reason: 'effective dpi dpi=$dpi mode=$mode',
+                );
+                final scale = printRasterScale(placement, page);
+                expect(
+                  scale * PrintPolicy.pointsPerInch,
+                  lessThanOrEqualTo(150.0 + 1e-9),
+                  reason: 'ABI 3 raster request scale dpi=$dpi mode=$mode',
+                );
+                expect(
+                  (page.width * scale).ceil(),
+                  lessThanOrEqualTo(placement.rasterWidth),
+                );
+                expect(
+                  (page.height * scale).ceil(),
+                  lessThanOrEqualTo(placement.rasterHeight),
+                );
+              }
+            } finally {
+              await session.release();
+            }
+          }
+        }
+      }
+    },
+  );
+
+  test(
+    'print raster scale fills the planned raster box without rounding past it',
+    () {
+      final layout = engine
+          .layout(
+            capabilities: _caps(),
+            page: a4,
+            mode: PrintScaleMode.fit,
+            placementIndex: 0,
+            documentPage: 0,
+            rasterDpi: restrictedPrintDpi,
+          )
+          .layout!;
+      final placement = layout.placement;
+      final scale = printRasterScale(placement, a4);
+      final width = (a4.width * scale).ceil();
+      final height = (a4.height * scale).ceil();
+      expect(width, lessThanOrEqualTo(placement.rasterWidth));
+      expect(height, lessThanOrEqualTo(placement.rasterHeight));
+      expect(
+        width == placement.rasterWidth || height == placement.rasterHeight,
+        isTrue,
+      );
+      expect(scale * PrintPolicy.pointsPerInch, lessThanOrEqualTo(150.0));
+      expect(
+        width / a4.width * PrintPolicy.pointsPerInch,
+        lessThanOrEqualTo(150.0),
+      );
+      expect(
+        height / a4.height * PrintPolicy.pointsPerInch,
+        lessThanOrEqualTo(150.0),
+      );
+    },
+  );
+
+  test('reduced-quality PRINT preview scale is capped but VIEW is not', () {
+    const small = PageGeometry(
+      index: 0,
+      mediaBox: PdfRect(0, 0, 200, 100),
+      cropBox: PdfRect(0, 0, 200, 100),
+      hasCropBox: false,
+      rotation: 0,
+      width: 200,
+      height: 100,
+      userUnit: 1,
+    );
+    // A raster box large enough that the preview box would otherwise ask for
+    // 960 / 200 = 4.8 px per point (345.6 dpi).
+    const placement = PrintPagePlacement(
+      placementIndex: 0,
+      documentPage: 0,
+      xPx: 0,
+      yPx: 0,
+      widthPx: 1000,
+      heightPx: 500,
+      rasterWidth: 2000,
+      rasterHeight: 1000,
+    );
+    double pick(RasterPurpose purpose, PrintPermission permission) =>
+        previewRasterScale(
+          page: small,
+          placement: placement,
+          desiredWidth: 960,
+          desiredHeight: 480,
+          purpose: purpose,
+          permission: permission,
+        );
+
+    final reducedPrint = pick(
+      RasterPurpose.print,
+      PrintPermission.reducedQuality,
+    );
+    expect(
+      reducedPrint,
+      closeTo(PrintPolicy.reducedQualityMaxScale, 1e-12),
+    );
+    expect(reducedPrint * PrintPolicy.pointsPerInch, closeTo(150, 1e-9));
+    expect((small.width * reducedPrint).ceil(), 417);
+    expect((small.height * reducedPrint).ceil(), 209);
+    // VIEW is never restricted by the reduced-quality print ceiling.
+    expect(pick(RasterPurpose.view, PrintPermission.reducedQuality), 4.8);
+    // Explicitly allowed PRINT is not subject to the reduced-quality ceiling.
+    expect(pick(RasterPurpose.print, PrintPermission.allowed), 4.8);
+    // The planned placement still bounds the preview to its raster box.
+    const tight = PrintPagePlacement(
+      placementIndex: 0,
+      documentPage: 0,
+      xPx: 0,
+      yPx: 0,
+      widthPx: 1000,
+      heightPx: 500,
+      rasterWidth: 300,
+      rasterHeight: 150,
+    );
+    final bounded = previewRasterScale(
+      page: small,
+      placement: tight,
+      desiredWidth: 960,
+      desiredHeight: 480,
+      purpose: RasterPurpose.print,
+      permission: PrintPermission.allowed,
+    );
+    expect(bounded, closeTo(1.5, 1e-12));
+    expect((small.width * bounded).ceil(), lessThanOrEqualTo(300));
+    expect((small.height * bounded).ceil(), lessThanOrEqualTo(150));
+  });
 }

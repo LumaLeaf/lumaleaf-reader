@@ -33,6 +33,40 @@ if ((Get-Item -LiteralPath $exe).VersionInfo.ProductVersion -ne $number) {
     throw "The reader executable's ProductVersion must match $number. Rebuild Flutter first."
 }
 
+# The current native pin requires its upstream NOTICES.txt to be staged next
+# to the other license texts. An older stable source used as the upgrade
+# baseline in test.ps1 carries a different DLL and is not held to this pin.
+# Keep this version table in step with tools/fetch_native.ps1,
+# tools/package_release.ps1 and windows/CMakeLists.txt.
+$native = (Get-Content -LiteralPath "$root/native-version.txt" -Raw).Trim()
+$requiresNotices = @('native-v0.2.7', 'native-v0.2.8') -ccontains $native
+$assets = Join-Path $root 'third_party/quirewise'
+$expectedDll = (Get-FileHash -LiteralPath (Join-Path $assets 'quirewise.dll') -Algorithm SHA256).Hash
+$sourceDll = (Get-FileHash -LiteralPath (Join-Path $source 'quirewise.dll') -Algorithm SHA256).Hash
+$stagedNotices = Join-Path $source 'data/licenses/quirewise/NOTICES.txt'
+if ($sourceDll -eq $expectedDll) {
+    if ($requiresNotices) {
+        $upstreamNotices = Join-Path $assets 'NOTICES.txt'
+        if (-not (Test-Path -LiteralPath $upstreamNotices -PathType Leaf)) {
+            throw 'Missing third_party/quirewise/NOTICES.txt for the pinned native release.'
+        }
+        if (-not (Test-Path -LiteralPath $stagedNotices -PathType Leaf)) {
+            throw 'Incomplete release directory. Missing data/licenses/quirewise/NOTICES.txt'
+        }
+        if ((Get-FileHash -LiteralPath $stagedNotices -Algorithm SHA256).Hash -ne
+            (Get-FileHash -LiteralPath $upstreamNotices -Algorithm SHA256).Hash) {
+            throw 'The staged Quirewise NOTICES.txt differs from the verified upstream file.'
+        }
+    } elseif (Test-Path -LiteralPath $stagedNotices) {
+        throw 'A legacy native build contains a stale Quirewise NOTICES.txt.'
+    }
+}
+foreach ($file in @('data/licenses/LICENSE', 'data/licenses/NOTICE', 'data/licenses/MIT.txt')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {
+        throw "Incomplete release directory. Missing $file"
+    }
+}
+
 function Get-VerifiedDownload([string]$Url, [string]$File, [string]$Digest) {
     if (-not (Test-Path -LiteralPath $File) -or (Get-FileHash -LiteralPath $File).Hash -ne $Digest) {
         Invoke-WebRequest -Uri $Url -OutFile $File -UseBasicParsing

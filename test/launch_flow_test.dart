@@ -9,7 +9,6 @@ import 'package:lumaleaf_reader/reader/reader_page.dart';
 import 'package:lumaleaf_reader/reader/recents.dart';
 import 'package:lumaleaf_reader/reader/start_screen.dart';
 import 'package:lumaleaf_shell/shell.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -150,7 +149,7 @@ void main() {
       final entries = await tester.runAsync(RecentsStore.load);
       expect(entries, isEmpty);
     },
-    skip: QuirewiseBindings.tryLoad() == null,
+    skip: !Platform.environment.containsKey('QUIREWISE_DLL'),
   );
 
   testWidgets(
@@ -215,6 +214,6 @@ void main() {
       expect(bar.bookmarked, isTrue);
       expect(bar.zoom, 125);
     },
-    skip: QuirewiseBindings.tryLoad() == null,
+    skip: !Platform.environment.containsKey('QUIREWISE_DLL'),
   );
 }

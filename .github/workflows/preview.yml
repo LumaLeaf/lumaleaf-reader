@@ -34,6 +34,7 @@ jobs:
       tag: ${{ steps.check.outputs.tag }}
       version: ${{ steps.check.outputs.version }}
       dll: ${{ steps.check.outputs.dll }}
+      notices: ${{ steps.check.outputs.notices }}
       stable: ${{ steps.check.outputs.stable }}
       archive: ${{ steps.check.outputs.archive }}
       baseline: ${{ steps.check.outputs.baseline }}
@@ -73,6 +74,7 @@ jobs:
     env:
       NATIVE_TAG: ${{ needs.plan.outputs.tag }}
       NATIVE_HASH: ${{ needs.plan.outputs.dll }}
+      NATIVE_NOTICES_HASH: ${{ needs.plan.outputs.notices }}
       PREVIEW: ${{ needs.plan.outputs.version }}
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -83,7 +85,7 @@ jobs:
       - name: Stage verified bindings, DLL and synthetic scan
         run: |
           ./tools/use_native.ps1 -Version $env:NATIVE_TAG
-          ./tools/fetch_native.ps1 -Version $env:NATIVE_TAG -Sha256 $env:NATIVE_HASH
+          ./tools/fetch_native.ps1 -Version $env:NATIVE_TAG -Sha256 $env:NATIVE_HASH -NoticesSha256 $env:NATIVE_NOTICES_HASH
           python tools/make_mixed_pdf.py --scan "$env:RUNNER_TEMP/scan.pdf"
           "QUIREWISE_DLL=$((Resolve-Path 'third_party/quirewise/quirewise.dll').Path)" >> $env:GITHUB_ENV
           "LUMALEAF_TEST_PDF=$env:RUNNER_TEMP/scan.pdf" >> $env:GITHUB_ENV
@@ -102,6 +104,10 @@ jobs:
       - name: Package Windows build
         run: |
           if ((Get-FileHash $env:QUIREWISE_DLL).Hash -ne $env:NATIVE_HASH) { throw 'DLL changed during build.' }
+          if ($env:NATIVE_NOTICES_HASH -and
+              (Get-FileHash third_party/quirewise/NOTICES.txt).Hash -ne $env:NATIVE_NOTICES_HASH) {
+            throw 'Quirewise NOTICES.txt changed during build.'
+          }
           ./tools/package_release.ps1 -Version "v$env:PREVIEW"
       - name: Check installer template and isolated registration
         run: |
@@ -170,6 +176,9 @@ jobs:
           ZH: ${{ inputs.chinese }}
           TAG: v${{ needs.plan.outputs.version }}
           STABLE: ${{ needs.plan.outputs.stable }}
+          DLL: ${{ needs.plan.outputs.dll }}
+          NOTICES: ${{ needs.plan.outputs.notices }}
+          BASE: lumaleaf-reader-v${{ needs.plan.outputs.version }}-win-x64
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -181,6 +190,18 @@ jobs:
           test "$(jq -r .version latest.json)" = "$TAG"
           test "$(sha256sum "$base.zip" | cut -d' ' -f1)" = "$(jq -r .sha256 latest.json)"
           test "$(sha256sum "$base-setup.exe" | cut -d' ' -f1)" = "$(jq -r .installer.sha256 latest.json)"
+          python3 - <<'PY'
+          import hashlib, os, zipfile
+          with zipfile.ZipFile(os.environ["BASE"] + ".zip") as archive:
+              names = archive.namelist()
+              notices = os.environ["NOTICES"]
+              if notices:
+                  assert names.count("data/licenses/quirewise/NOTICES.txt") == 1
+                  assert hashlib.sha256(archive.read("data/licenses/quirewise/NOTICES.txt")).hexdigest() == notices
+              else:
+                  assert not any(name.endswith("NOTICES.txt") for name in names)
+              assert hashlib.sha256(archive.read("quirewise.dll")).hexdigest() == os.environ["DLL"]
+          PY
           {
             printf '%s\n\n' "$EN"
             echo 'Windows x64 · Close Reader and run the setup EXE, or extract the entire portable ZIP into a new folder. The binaries are unsigned.'

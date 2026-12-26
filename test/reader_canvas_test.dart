@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:ui' as ui;
-import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -321,7 +320,7 @@ void main() {
       expect(status().repairCount, 1);
       await _close(t);
     },
-    skip: !native || QuirewiseBindings.tryLoad()?.supportsRepair != true,
+    skip: !native,
   );
 
   final real = Platform.environment['LUMALEAF_TEST_PDF'];

@@ -1,7 +1,7 @@
 name: lumaleaf_reader
 description: LumaLeaf Reader for Windows
 publish_to: none
-version: 0.2.6
+version: 0.2.7
 
 environment:
   sdk: ^3.11.0
@@ -22,7 +22,7 @@ dependencies:
   quirewise_pdf:
     git:
       url: https://github.com/Quirewise/quirewise-pdf-sdk.git
-      ref: native-v0.2.6
+      ref: native-v0.2.8
       path: bindings/dart
   ffi: ^2.1.0
   crypto: ^3.0.6

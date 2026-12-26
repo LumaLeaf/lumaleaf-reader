@@ -3,10 +3,12 @@ import 'dart:typed_data';
 
 import 'package:quirewise_pdf/quirewise_pdf.dart';
 
+import 'document_contract.dart';
+
 /// 假文档源：不解析任何文件，按页数合成页面与文字条带。
 ///
-/// 它存在的意义是让界面、滚动、缓存和性能脚手架在引擎就绪前就能跑起来，
-/// 并且给出**确定可复现**的像素（golden 测试可用）。
+/// 它只用于测试或明确选择模拟文档的场景；真实文档打开失败时不会回退到
+/// 这里。像素是确定可复现的，便于界面、滚动、缓存和性能脚手架测试。
 class MockDocumentSource implements DocumentSource {
   MockDocumentSource({this.pageCount = 148, this.title = 'Mock Document.pdf'});
 
@@ -14,6 +16,10 @@ class MockDocumentSource implements DocumentSource {
   final String title;
 
   bool _open = false;
+
+  static const double _pageWidth = 595.28;
+  static const double _pageHeight = 841.89;
+  static const int _defaultMaxPixels = 4096 * 4096;
 
   @override
   bool get isOpen => _open;
@@ -24,28 +30,73 @@ class MockDocumentSource implements DocumentSource {
     return DocumentInfo(
       path: path,
       pageCount: pageCount,
-      title: title,
-      author: 'LumaLeaf',
+      repairCount: 0,
+      metadata: DocumentMetadata(
+        infoState: MetadataInfoState.present,
+        title: MetadataField(MetadataFieldState.present, title),
+        author: const MetadataField(MetadataFieldState.present, 'LumaLeaf'),
+        subject: const MetadataField(MetadataFieldState.absent, null),
+        keywords: const MetadataField(MetadataFieldState.absent, null),
+        creator: const MetadataField(MetadataFieldState.absent, null),
+        producer: const MetadataField(MetadataFieldState.absent, null),
+        created: const MetadataField(MetadataFieldState.absent, null),
+        modified: const MetadataField(MetadataFieldState.absent, null),
+      ),
+      security: const SecurityInfo(
+        encryption: DocumentEncryption.none,
+        lockState: DocumentLockState.unlocked,
+        printPermission: PrintPermission.allowed,
+        session: DocumentSession.none,
+      ),
     );
   }
 
   @override
-  Future<ViewerPreferences?> viewerPreferences() async => null;
+  Future<ViewerPreferences> viewerPreferences() async {
+    _ensureOpen();
+    return const ViewerPreferences(
+      hideToolbar: false,
+      hideMenubar: false,
+      hideWindowUi: false,
+      fitWindow: false,
+      displayDocTitle: false,
+      direction: 0,
+      printScalingNone: false,
+    );
+  }
 
   @override
-  Future<PageLabels?> pageLabels() async => null;
+  Future<PageLabels> pageLabels() async {
+    _ensureOpen();
+    return const PageLabels([]);
+  }
 
   @override
-  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
+  Future<PageGeometry> pageInfo(int page) async {
     _ensureOpen();
     _ensureRange(page);
-    // A4：595.28 × 841.89 pt
-    return PageInfo(
+    return PageGeometry(
       index: page,
-      width: 595.28,
-      height: 841.89,
+      mediaBox: const PdfRect(0, 0, _pageWidth, _pageHeight),
+      cropBox: const PdfRect(0, 0, _pageWidth, _pageHeight),
+      hasCropBox: false,
       rotation: 0,
-      hasText: detectContent ? true : null,
+      width: _pageWidth,
+      height: _pageHeight,
+      userUnit: 1,
+    );
+  }
+
+  @override
+  Future<PageContentFlags> pageContentFlags(int page) async {
+    _ensureOpen();
+    _ensureRange(page);
+    return const PageContentFlags(
+      hasText: true,
+      hasVisibleText: true,
+      hasSearchableText: true,
+      hasTransparency: false,
+      unknownReason: 0,
     );
   }
 
@@ -53,63 +104,157 @@ class MockDocumentSource implements DocumentSource {
   Future<List<OutlineEntry>> outline() async {
     _ensureOpen();
     return const [
-      OutlineEntry(title: '第一章 引言', pageIndex: 0, depth: 0),
-      OutlineEntry(title: '1.1 背景', pageIndex: 2, depth: 1),
-      OutlineEntry(title: '1.2 目标', pageIndex: 5, depth: 1),
-      OutlineEntry(title: '第二章 方法', pageIndex: 10, depth: 0),
-      OutlineEntry(title: '第三章 实验', pageIndex: 40, depth: 0),
-      OutlineEntry(title: '附录 A 数据', pageIndex: 120, depth: 0),
+      OutlineEntry(
+        title: '第一章 引言',
+        pageIndex: 0,
+        depth: 0,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
+      OutlineEntry(
+        title: '1.1 背景',
+        pageIndex: 2,
+        depth: 1,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
+      OutlineEntry(
+        title: '1.2 目标',
+        pageIndex: 5,
+        depth: 1,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
+      OutlineEntry(
+        title: '第二章 方法',
+        pageIndex: 10,
+        depth: 0,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
+      OutlineEntry(
+        title: '第三章 实验',
+        pageIndex: 40,
+        depth: 0,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
+      OutlineEntry(
+        title: '附录 A 数据',
+        pageIndex: 120,
+        depth: 0,
+        hasDestination: true,
+        hasXy: false,
+        x: 0,
+        y: 0,
+      ),
     ];
   }
 
   @override
-  Future<PageText> pageText(int page) async {
+  Future<List<SearchHit>> searchPage(
+    int page,
+    String query, {
+    int maxHits = 300,
+  }) async {
     _ensureOpen();
     _ensureRange(page);
-    final runs = <TextRun>[];
-    var y = 760.0;
-    for (var i = 0; i < 24; i++) {
-      runs.add(
-        TextRun(
-          rect: PdfRect(72, y - 14, 520, y),
-          text: 'Mock 第 ${page + 1} 页 · 第 ${i + 1} 行 的示例文本',
-          fontName: 'MockSerif',
-          fontSize: 11,
-          lineId: i,
-        ),
-      );
-      y -= 25;
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty || maxHits <= 0) return const [];
+    final hits = <SearchHit>[];
+    for (final line in _lines(page)) {
+      final lower = line.text.toLowerCase();
+      for (
+        var at = lower.indexOf(needle);
+        at >= 0 && hits.length < maxHits;
+        at = lower.indexOf(needle, at + needle.length)
+      ) {
+        hits.add(SearchHit(page: page, snippet: line.text, rect: line.rect));
+      }
+      if (hits.length >= maxHits) break;
     }
-    return PageText(page: page, runs: runs);
+    return hits;
   }
 
   @override
-  Future<Raster> rasterize(
-    RasterRequest request, {
-    RasterOperation? operation,
-  }) async {
+  Future<DocumentRaster> rasterize(int page, RasterRequest request) async {
     _ensureOpen();
-    _ensureRange(request.page);
+    _ensureRange(page);
 
-    if (operation != null || request.hasRegion) {
+    if (request.operationId != 0 || request.region != null) {
       throw EngineException(EngineErrorCode.unsupported, '模拟文档不支持此渲染请求');
     }
-    final w = request.outWidth;
-    final h = request.outHeight;
+    if (!request.scale.isFinite || request.scale <= 0) {
+      throw EngineException(EngineErrorCode.argument, '缩放比例必须为正数');
+    }
+    var w = (_pageWidth * request.scale).ceil();
+    var h = (_pageHeight * request.scale).ceil();
     if (w <= 0 || h <= 0) {
       throw EngineException(EngineErrorCode.argument, '输出尺寸必须为正数');
     }
-    if (w * h > 32768 * 32768) {
-      throw EngineException(EngineErrorCode.limit, '输出像素超出预算');
+    final budget = request.maxPixels == 0
+        ? _defaultMaxPixels
+        : request.maxPixels;
+    if (budget < 0) {
+      throw EngineException(EngineErrorCode.argument, '像素预算不能为负数');
+    }
+    var truncated = false;
+    if (w * h > budget) {
+      if (!request.allowTruncated || w > budget) {
+        throw EngineException(EngineErrorCode.limit, '输出像素超出预算');
+      }
+      h = budget ~/ w;
+      if (h < 1) {
+        throw EngineException(EngineErrorCode.limit, '输出像素超出预算');
+      }
+      truncated = true;
     }
 
     final rgba = Uint8List(w * h * 4)..fillRange(0, w * h * 4, 255);
-    _paintPage(rgba, w, h, request.page);
-    return Raster(width: w, height: h, rgba: rgba);
+    _paintPage(rgba, w, h, page);
+    return DocumentRaster(
+      width: w,
+      height: h,
+      pixels: rgba,
+      purpose: request.purpose,
+      truncated: truncated,
+      opsApplied: 1,
+      opsSkipped: 0,
+      coverage: 1 | 2 | 4 | 8,
+      annotationsMissingAppearance: 0,
+      widgetsMissingAppearance: 0,
+      needsAppearances: false,
+    );
   }
 
   @override
+  RenderOperation? beginRender() => null;
+
+  @override
   Future<void> close() async => _open = false;
+
+  List<({String text, PdfRect rect})> _lines(int page) {
+    final lines = <({String text, PdfRect rect})>[];
+    var y = 760.0;
+    for (var i = 0; i < 24; i++) {
+      lines.add((
+        text: 'Mock 第 ${page + 1} 页 · 第 ${i + 1} 行 的示例文本',
+        rect: PdfRect(72, y - 14, 520, y),
+      ));
+      y -= 25;
+    }
+    return lines;
+  }
 
   void _paintPage(Uint8List rgba, int w, int h, int page) {
     final margin = (w * 0.09).round();

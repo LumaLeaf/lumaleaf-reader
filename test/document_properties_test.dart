@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
+import 'package:lumaleaf_reader/reader/document_contract.dart';
 import 'package:lumaleaf_reader/reader/file_operations.dart';
 import 'package:lumaleaf_reader/reader/properties/document_properties.dart';
 import 'package:lumaleaf_reader/reader/properties/document_properties_dialog.dart';
@@ -58,16 +59,46 @@ DocumentInfo _document({
   int pageCount = 3,
   String? title = 'Quarterly report',
   String? author = 'A. Example',
-  int? repairCount = 2,
+  int repairCount = 2,
+  DocumentEncryption encryption = DocumentEncryption.none,
+  PrintPermission printPermission = PrintPermission.allowed,
 }) => DocumentInfo(
   path: path,
   pageCount: pageCount,
-  title: title,
-  author: author,
   repairCount: repairCount,
+  metadata: DocumentMetadata(
+    infoState: MetadataInfoState.present,
+    title: title == null
+        ? const MetadataField(MetadataFieldState.absent, null)
+        : MetadataField(MetadataFieldState.present, title),
+    author: author == null
+        ? const MetadataField(MetadataFieldState.absent, null)
+        : MetadataField(MetadataFieldState.present, author),
+    subject: const MetadataField(MetadataFieldState.absent, null),
+    keywords: const MetadataField(MetadataFieldState.absent, null),
+    creator: const MetadataField(MetadataFieldState.absent, null),
+    producer: const MetadataField(MetadataFieldState.absent, null),
+    created: const MetadataField(MetadataFieldState.absent, null),
+    modified: const MetadataField(MetadataFieldState.absent, null),
+  ),
+  security: SecurityInfo(
+    encryption: encryption,
+    lockState: DocumentLockState.unlocked,
+    printPermission: printPermission,
+    session: DocumentSession.none,
+  ),
 );
 
-const _a4 = PageInfo(index: 0, width: 595.28, height: 841.89, rotation: 0);
+const _a4 = PageGeometry(
+  index: 0,
+  mediaBox: PdfRect(0, 0, 595.28, 841.89),
+  cropBox: PdfRect(0, 0, 595.28, 841.89),
+  hasCropBox: false,
+  rotation: 0,
+  width: 595.28,
+  height: 841.89,
+  userUnit: 1,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -99,11 +130,53 @@ void main() {
   });
 
   test('display geometry is not swapped a second time', () {
-    const landscape = PageInfo(index: 3, width: 842, height: 595, rotation: 90);
+    const landscape = PageGeometry(
+      index: 3,
+      mediaBox: PdfRect(0, 0, 595, 842),
+      cropBox: PdfRect(0, 0, 595, 842),
+      hasCropBox: false,
+      rotation: 90,
+      width: 842,
+      height: 595,
+      userUnit: 1,
+    );
     expect(formatPageSize(landscape, inches: false), '297.0 × 209.9 mm · 横向');
-    const cropped = PageInfo(index: 1, width: 400, height: 300, rotation: 270);
+    // A non-zero crop origin and a 270 degree turn: display is 400 x 300.
+    const cropped = PageGeometry(
+      index: 1,
+      mediaBox: PdfRect(0, 0, 612, 792),
+      cropBox: PdfRect(10, 20, 310, 420),
+      hasCropBox: true,
+      rotation: 270,
+      width: 400,
+      height: 300,
+      userUnit: 1,
+    );
+    expect(
+      cropped.userRectToDisplay(const PdfRect(10, 20, 310, 420)),
+      const PdfRect(0, 0, 400, 300),
+    );
     expect(cropped.width, greaterThan(cropped.height));
     expect(formatPageSize(cropped, inches: false), '141.1 × 105.8 mm · 横向');
+  });
+
+  test('crop, rotation and user unit are already in display geometry', () {
+    const scaled = PageGeometry(
+      index: 2,
+      mediaBox: PdfRect(0, 0, 300, 400),
+      cropBox: PdfRect(0, 0, 300, 400),
+      hasCropBox: false,
+      rotation: 90,
+      width: 800,
+      height: 600,
+      userUnit: 2,
+    );
+    expect(
+      scaled.userRectToDisplay(const PdfRect(0, 0, 300, 400)),
+      const PdfRect(0, 0, 800, 600),
+    );
+    expect(formatPageSize(scaled, inches: false), '282.2 × 211.7 mm · 横向');
+    expect(formatPageSize(scaled, inches: true), '11.11 × 8.33 in · 横向');
   });
 
   test('repair count distinguishes unknown, zero and repaired', () {
@@ -140,6 +213,8 @@ void main() {
     expect(controller.title, 'Quarterly report');
     expect(controller.author, 'A. Example');
     expect(controller.fileName, 'report.pdf');
+    expect(controller.encryptionLabel, '未加密');
+    expect(controller.printLabel, '允许');
     expect(controller.summary, contains('页数：3 页'));
     expect(controller.summary, contains('修复：2 次'));
     expect(controller.summary, isNot(contains('report.pdf')));
@@ -188,7 +263,9 @@ void main() {
         pageCount: 0,
         title: null,
         author: '  ',
-        repairCount: null,
+        repairCount: 0,
+        encryption: DocumentEncryption.unknown,
+        printPermission: PrintPermission.unknown,
       ),
       page: null,
       pageIndex: 0,
@@ -198,11 +275,62 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(empty.pageSizeLabel, '不可用');
     expect(empty.totalPagesLabel, '0 页');
-    expect(empty.repairLabel, '未知');
+    expect(empty.repairLabel, '0 次');
+    expect(empty.encryptionLabel, '未知');
+    expect(empty.printLabel, '未知');
     expect(empty.title, isNull);
     expect(empty.author, isNull);
     expect(empty.summary, contains('页数：0 页'));
-    expect(empty.summary, contains('修复：未知'));
+    expect(empty.summary, contains('修复：0 次'));
+  });
+
+  test('print permission states are distinct and unknown is never allowed', () {
+    DocumentPropertiesController controller(
+      PrintPermission permission, {
+      DocumentEncryption encryption = DocumentEncryption.none,
+    }) {
+      final instance = DocumentPropertiesController(
+        document: _document(
+          encryption: encryption,
+          printPermission: permission,
+        ),
+        page: null,
+        pageIndex: 0,
+        fileService: _FakeFiles(),
+      );
+      addTearDown(instance.dispose);
+      return instance;
+    }
+
+    expect(controller(PrintPermission.allowed).printLabel, '允许');
+    expect(
+      controller(PrintPermission.reducedQuality).printLabel,
+      '仅限低质量（最高 150 dpi）',
+    );
+    expect(controller(PrintPermission.denied).printLabel, '禁止');
+    expect(controller(PrintPermission.unknown).printLabel, '未知');
+    expect(controller(PrintPermission.unknown).printLabel, isNot('允许'));
+
+    expect(
+      controller(
+        PrintPermission.allowed,
+        encryption: DocumentEncryption.none,
+      ).encryptionLabel,
+      '未加密',
+    );
+    expect(
+      controller(
+        PrintPermission.unknown,
+        encryption: DocumentEncryption.encrypted,
+      ).encryptionLabel,
+      '已加密',
+    );
+    final unknownEncryption = controller(
+      PrintPermission.allowed,
+      encryption: DocumentEncryption.unknown,
+    );
+    expect(unknownEncryption.encryptionLabel, '未知');
+    expect(unknownEncryption.encryptionLabel, isNot('未加密'));
   });
 
   test('a moved or unreadable file keeps the document snapshot', () async {
@@ -242,7 +370,16 @@ void main() {
       fileService: _FakeFiles(),
       pageLoader: (index) async {
         asked.add(index);
-        return PageInfo(index: index, width: 400, height: 300, rotation: 0);
+        return PageGeometry(
+          index: index,
+          mediaBox: const PdfRect(0, 0, 400, 300),
+          cropBox: const PdfRect(0, 0, 400, 300),
+          hasCropBox: false,
+          rotation: 0,
+          width: 400,
+          height: 300,
+          userUnit: 1,
+        );
       },
     );
     addTearDown(controller.dispose);
@@ -253,7 +390,7 @@ void main() {
   });
 
   test('a late page result cannot overwrite a newly selected page', () async {
-    final pending = Completer<PageInfo?>();
+    final pending = Completer<PageGeometry?>();
     final controller = DocumentPropertiesController(
       document: _document(),
       page: null,
@@ -264,10 +401,28 @@ void main() {
     addTearDown(controller.dispose);
     await controller.selectPage(
       5,
-      page: const PageInfo(index: 5, width: 500, height: 400, rotation: 0),
+      page: const PageGeometry(
+        index: 5,
+        mediaBox: PdfRect(0, 0, 500, 400),
+        cropBox: PdfRect(0, 0, 500, 400),
+        hasCropBox: false,
+        rotation: 0,
+        width: 500,
+        height: 400,
+        userUnit: 1,
+      ),
     );
     pending.complete(
-      const PageInfo(index: 0, width: 200, height: 100, rotation: 0),
+      const PageGeometry(
+        index: 0,
+        mediaBox: PdfRect(0, 0, 200, 100),
+        cropBox: PdfRect(0, 0, 200, 100),
+        hasCropBox: false,
+        rotation: 0,
+        width: 200,
+        height: 100,
+        userUnit: 1,
+      ),
     );
     await Future<void>.delayed(Duration.zero);
     expect(controller.currentPageIndex, 5);
@@ -297,7 +452,7 @@ void main() {
   Future<void> openDialog(
     WidgetTester tester, {
     DocumentInfo? document,
-    PageInfo? page = _a4,
+    PageGeometry? page = _a4,
     DocumentFileService? files,
     int pageIndex = 0,
     Widget? app,
@@ -355,6 +510,8 @@ void main() {
     expect(find.text('2 次（仅本次打开生效，原件未改动）'), findsOneWidget);
     expect(find.text('Quarterly report'), findsOneWidget);
     expect(find.text('A. Example'), findsOneWidget);
+    expect(find.text('未加密'), findsOneWidget);
+    expect(find.text('允许'), findsOneWidget);
     expect(find.text('2.0 KB'), findsOneWidget);
     expect(find.text('2026-12-14 10:30'), findsOneWidget);
     expect(find.textContaining('private'), findsNothing);
@@ -362,6 +519,24 @@ void main() {
     expect(find.text('8.27 × 11.69 in · 纵向'), findsOneWidget);
     await tapVisible(tester, find.text('关闭'));
     expect(find.text('文档属性'), findsNothing);
+  });
+
+  testWidgets('properties dialog shows unknown security as unknown', (
+    tester,
+  ) async {
+    await openDialog(
+      tester,
+      document: _document(
+        encryption: DocumentEncryption.unknown,
+        printPermission: PrintPermission.unknown,
+      ),
+    );
+    expect(find.text('已加密'), findsNothing);
+    expect(find.text('未加密'), findsNothing);
+    expect(find.text('允许'), findsNothing);
+    expect(find.text('禁止'), findsNothing);
+    expect(find.text('未知'), findsNWidgets(2));
+    await tapVisible(tester, find.text('关闭'));
   });
 
   testWidgets('copying is explicit and the summary excludes identity', (

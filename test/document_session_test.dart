@@ -3,10 +3,42 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:lumaleaf_reader/reader/document_contract.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/file_version.dart';
 import 'package:lumaleaf_reader/reader/reader_controller.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
+import 'package:quirewise_pdf/quirewise_pdf.dart' as sdk show DocumentSession;
+
+const _metadata = DocumentMetadata(
+  infoState: MetadataInfoState.present,
+  title: MetadataField(MetadataFieldState.present, 'Test'),
+  author: MetadataField(MetadataFieldState.absent, null),
+  subject: MetadataField(MetadataFieldState.absent, null),
+  keywords: MetadataField(MetadataFieldState.absent, null),
+  creator: MetadataField(MetadataFieldState.absent, null),
+  producer: MetadataField(MetadataFieldState.absent, null),
+  created: MetadataField(MetadataFieldState.absent, null),
+  modified: MetadataField(MetadataFieldState.absent, null),
+);
+
+const _security = SecurityInfo(
+  encryption: DocumentEncryption.none,
+  lockState: DocumentLockState.unlocked,
+  printPermission: PrintPermission.allowed,
+  session: sdk.DocumentSession.none,
+);
+
+const _geometry = PageGeometry(
+  index: 0,
+  mediaBox: PdfRect(0, 0, 100, 50),
+  cropBox: PdfRect(0, 0, 100, 50),
+  hasCropBox: false,
+  rotation: 0,
+  width: 100,
+  height: 50,
+  userUnit: 1,
+);
 
 class _FakeSource implements DocumentSource {
   _FakeSource({required this.pageCount, this.failOpen = false, this.text = ''});
@@ -17,8 +49,10 @@ class _FakeSource implements DocumentSource {
   bool _open = false;
   int closeCalls = 0;
   int rasterCalls = 0;
+  int searchCalls = 0;
   final askedPages = <int>[];
-  Completer<void>? textGate;
+  RasterRequest? lastRequest;
+  Completer<void>? searchGate;
   Completer<void>? rasterGate;
 
   @override
@@ -30,52 +64,110 @@ class _FakeSource implements DocumentSource {
       throw EngineException(EngineErrorCode.format, 'bad candidate');
     }
     _open = true;
-    return DocumentInfo(path: path, pageCount: pageCount, repairCount: 1);
+    return DocumentInfo(
+      path: path,
+      pageCount: pageCount,
+      repairCount: 1,
+      metadata: _metadata,
+      security: _security,
+    );
   }
 
   @override
-  Future<ViewerPreferences?> viewerPreferences() async => null;
+  Future<ViewerPreferences> viewerPreferences() async =>
+      const ViewerPreferences(
+        hideToolbar: false,
+        hideMenubar: false,
+        hideWindowUi: false,
+        fitWindow: false,
+        displayDocTitle: false,
+        direction: 0,
+        printScalingNone: false,
+      );
 
   @override
-  Future<PageLabels?> pageLabels() async => null;
+  Future<PageLabels> pageLabels() async => const PageLabels([]);
 
   @override
-  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
+  Future<PageGeometry> pageInfo(int page) async {
     askedPages.add(page);
     if (page < 0 || page >= pageCount) {
       throw EngineException(EngineErrorCode.argument, 'page out of range');
     }
-    return PageInfo(index: page, width: 100, height: 50, rotation: 0);
+    return PageGeometry(
+      index: page,
+      mediaBox: _geometry.mediaBox,
+      cropBox: _geometry.cropBox,
+      hasCropBox: false,
+      rotation: 0,
+      width: _geometry.width,
+      height: _geometry.height,
+      userUnit: 1,
+    );
   }
 
   @override
-  Future<Raster> rasterize(
-    RasterRequest request, {
-    RasterOperation? operation,
-  }) async {
-    rasterCalls++;
-    final gate = rasterGate;
-    if (gate != null) await gate.future;
-    return Raster(
-      width: request.outWidth,
-      height: request.outHeight,
-      rgba: Uint8List(request.outWidth * request.outHeight * 4),
+  Future<PageContentFlags> pageContentFlags(int page) async {
+    if (page < 0 || page >= pageCount) {
+      throw EngineException(EngineErrorCode.argument, 'page out of range');
+    }
+    return const PageContentFlags(
+      hasText: true,
+      hasVisibleText: true,
+      hasSearchableText: true,
+      hasTransparency: false,
+      unknownReason: 0,
     );
   }
+
+  @override
+  Future<DocumentRaster> rasterize(int page, RasterRequest request) async {
+    rasterCalls++;
+    lastRequest = request;
+    final gate = rasterGate;
+    if (gate != null) await gate.future;
+    final width = (_geometry.width * request.scale).ceil();
+    final height = (_geometry.height * request.scale).ceil();
+    return DocumentRaster(
+      width: width,
+      height: height,
+      pixels: Uint8List(width * height * 4),
+      purpose: request.purpose,
+      truncated: false,
+      opsApplied: 1,
+      opsSkipped: 0,
+      coverage: 15,
+      annotationsMissingAppearance: 0,
+      widgetsMissingAppearance: 0,
+      needsAppearances: false,
+    );
+  }
+
+  @override
+  RenderOperation? beginRender() => null;
 
   @override
   Future<List<OutlineEntry>> outline() async => const [];
 
   @override
-  Future<PageText> pageText(int page) async {
-    final gate = textGate;
+  Future<List<SearchHit>> searchPage(
+    int page,
+    String query, {
+    int maxHits = 300,
+  }) async {
+    searchCalls++;
+    askedPages.add(page);
+    final gate = searchGate;
     if (gate != null) await gate.future;
-    return PageText(
-      page: page,
-      runs: text.isEmpty
-          ? const []
-          : [TextRun(rect: const PdfRect(0, 0, 10, 10), text: text, lineId: 0)],
-    );
+    final needle = query.trim().toLowerCase();
+    if (needle.isEmpty ||
+        maxHits <= 0 ||
+        !text.toLowerCase().contains(needle)) {
+      return const [];
+    }
+    return [
+      SearchHit(page: page, snippet: text, rect: const PdfRect(0, 0, 10, 10)),
+    ];
   }
 
   @override
@@ -83,6 +175,21 @@ class _FakeSource implements DocumentSource {
     closeCalls++;
     _open = false;
   }
+}
+
+class _FakeOperation implements RenderOperation {
+  @override
+  int get id => 77;
+
+  @override
+  ({OperationState state, int status})? get state =>
+      (state: OperationState.running, status: QwvStatus.ok);
+
+  @override
+  int cancel() => CancelResult.accepted;
+
+  @override
+  int release() => ReleaseResult.done;
 }
 
 class _FakeVersions implements FileVersionService {
@@ -177,6 +284,113 @@ void main() {
     expect(source.isOpen, isFalse);
   });
 
+  test('session attaches an operation id to the outgoing request', () async {
+    final source = _FakeSource(pageCount: 1);
+    final session = await DocumentSession.open(source, 'x', id: 3);
+    addTearDown(session.release);
+    const request = RasterRequest(
+      purpose: RasterPurpose.print,
+      scale: 1,
+      region: PdfRect(5, 6, 25, 26),
+      allowTruncated: true,
+      maxPixels: 1234,
+    );
+    final raster = await session.rasterize(
+      0,
+      request,
+      operation: _FakeOperation(),
+    );
+    expect(source.lastRequest?.operationId, 77);
+    expect(source.lastRequest?.purpose, RasterPurpose.print);
+    expect(source.lastRequest?.region, const PdfRect(5, 6, 25, 26));
+    expect(source.lastRequest?.allowTruncated, isTrue);
+    expect(source.lastRequest?.maxPixels, 1234);
+    expect(request.operationId, 0);
+    expect((raster.width, raster.height), (100, 50));
+    expect(await session.pageContentFlags(0), isA<PageContentFlags>());
+  });
+
+  test('native statuses map to stable Reader errors', () {
+    QuirewiseStatusException status(int value) => QuirewiseStatusException(
+      operation: 'qwv_test',
+      status: value,
+      statusName: 'status$value',
+    );
+    expect(
+      mapNativeError(status(QwvStatus.invalidArgument)).code,
+      EngineErrorCode.argument,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.resourceLimit)).code,
+      EngineErrorCode.limit,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.cancelled)).code,
+      EngineErrorCode.canceled,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.security)).code,
+      EngineErrorCode.locked,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.abiMismatch)).code,
+      EngineErrorCode.incompatibleLibrary,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.structSize)).code,
+      EngineErrorCode.incompatibleLibrary,
+    );
+    expect(
+      mapNativeError(status(QwvStatus.format)).code,
+      EngineErrorCode.format,
+    );
+    expect(mapNativeError(status(QwvStatus.io)).code, EngineErrorCode.io);
+    expect(
+      mapNativeError(status(QwvStatus.unsupported)).code,
+      EngineErrorCode.unsupported,
+    );
+    expect(
+      mapNativeError(
+        QuirewiseReducedQualityPrintException(
+          scale: 4,
+          requestedDpi: 288,
+          maxDpi: 150,
+        ),
+      ).code,
+      EngineErrorCode.limit,
+    );
+    expect(
+      mapNativeLoadError(QuirewiseLibraryMissingException()).code,
+      EngineErrorCode.missingLibrary,
+    );
+    expect(
+      mapNativeLoadError(
+        QuirewiseLibraryLoadException(path: 'x', cause: 'bad'),
+      ).code,
+      EngineErrorCode.loadFailure,
+    );
+    expect(
+      mapNativeLoadError(
+        QuirewiseIncompatibleLibraryException(
+          path: 'x',
+          reportedAbi: 2,
+          expectedAbi: 3,
+        ),
+      ).code,
+      EngineErrorCode.incompatibleLibrary,
+    );
+    expect(
+      mapNativeLoadError(QuirewiseLayoutMismatchException('bad')).code,
+      EngineErrorCode.incompatibleLibrary,
+    );
+    expect(
+      mapNativeLoadError(
+        QuirewiseSymbolMissingException(path: 'x', symbol: 'qwv_raster'),
+      ).code,
+      EngineErrorCode.incompatibleLibrary,
+    );
+  });
+
   test(
     'reloading a candidate that fails keeps the old snapshot readable',
     () async {
@@ -210,7 +424,7 @@ void main() {
       expect(harness.controller.page, 2);
       expect(first.isOpen, isTrue);
       expect(failed.closeCalls, 1);
-      expect(await harness.controller.pageInfo(1), isA<PageInfo>());
+      expect(await harness.controller.pageInfo(1), isA<PageGeometry>());
       expect(harness.controller.externalNoticeVisible, isTrue);
     },
   );
@@ -254,7 +468,7 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     final first = _FakeSource(pageCount: 2, text: 'needle old');
     final gate = Completer<void>();
-    first.textGate = gate;
+    first.searchGate = gate;
     final second = _FakeSource(pageCount: 2, text: 'needle new');
     final harness = _Harness(dir, [first, second]);
     addTearDown(harness.dispose);
@@ -269,6 +483,7 @@ void main() {
     expect(await oldSearch, isEmpty);
     final fresh = await harness.controller.search('needle');
     expect(fresh, isNotEmpty);
+    expect(fresh.length, 2);
     expect(fresh.every((hit) => hit.page < 2), isTrue);
   });
 
@@ -356,7 +571,7 @@ void main() {
     expect(controller.hasDocument, isTrue);
     expect(controller.pageCount, 3);
     expect(controller.externalState, ExternalFileState.unknown);
-    expect(await controller.pageInfo(0), isA<PageInfo>());
+    expect(await controller.pageInfo(0), isA<PageGeometry>());
     pending.complete(_available(_v1));
     await harness.settle();
     expect(controller.externalState, ExternalFileState.unchanged);
@@ -383,7 +598,7 @@ void main() {
       expect(harness.controller.hasDocument, isTrue);
       expect(harness.controller.pageCount, 3);
       expect(first.isOpen, isTrue);
-      expect(await harness.controller.pageInfo(0), isA<PageInfo>());
+      expect(await harness.controller.pageInfo(0), isA<PageGeometry>());
     },
   );
 }

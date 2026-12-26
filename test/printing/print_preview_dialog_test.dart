@@ -5,26 +5,65 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:lumaleaf_reader/platform/printing/print_contract.dart';
+import 'package:lumaleaf_reader/reader/document_contract.dart';
 import 'package:lumaleaf_reader/reader/document_session.dart';
 import 'package:lumaleaf_reader/reader/printing/print_preview_dialog.dart';
 import 'package:lumaleaf_reader/reader/printing/simulated_print_service.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
+import 'package:quirewise_pdf/quirewise_pdf.dart' as sdk show DocumentSession;
+
+class _RecordingOperation implements RenderOperation {
+  _RecordingOperation(this.id);
+
+  @override
+  final int id;
+  int cancelCalls = 0;
+  int releaseCalls = 0;
+
+  @override
+  ({OperationState state, int status})? get state => null;
+
+  @override
+  int cancel() {
+    cancelCalls++;
+    return CancelResult.accepted;
+  }
+
+  @override
+  int release() {
+    releaseCalls++;
+    return ReleaseResult.done;
+  }
+}
 
 class _FakeSource implements DocumentSource {
   _FakeSource({
     this.pageCount = 5,
-    this.permission = DocumentPrintPermission.allowed,
+    this.permission = PrintPermission.allowed,
+    this.pageWidth = 595,
+    this.pageHeight = 842,
   });
 
-  final DocumentPrintPermission permission;
+  final PrintPermission permission;
 
   final int pageCount;
+  final double pageWidth;
+  final double pageHeight;
   int closeCalls = 0;
   int rasterCalls = 0;
   final requests = <RasterRequest>[];
   int? incompleteOnCall;
+  int? truncatedOnCall;
+  int? skippedOnCall;
+  int? missingCoverageOnCall;
+  int? failRasterOnCall;
+  int? needsAppearancesOnCall;
+  Completer<void>? rasterGate;
   final List<int> pageInfoRequests = [];
   final List<int> rasterRequests = [];
+  final operations = <_RecordingOperation>[];
+  final _operationsById = <int, _RecordingOperation>{};
+  int _nextOperationId = 0;
   bool _open = false;
 
   @override
@@ -36,54 +75,104 @@ class _FakeSource implements DocumentSource {
     return DocumentInfo(
       path: path,
       pageCount: pageCount,
-      security: DocumentSecurity(printPermission: permission),
-    );
-  }
-
-  @override
-  Future<ViewerPreferences?> viewerPreferences() async => null;
-
-  @override
-  Future<PageLabels?> pageLabels() async => null;
-
-  @override
-  Future<PageInfo> pageInfo(int page, {bool detectContent = false}) async {
-    pageInfoRequests.add(page);
-    return PageInfo(index: page, width: 595, height: 842, rotation: 0);
-  }
-
-  @override
-  Future<Raster> rasterize(
-    RasterRequest request, {
-    RasterOperation? operation,
-  }) async {
-    rasterCalls++;
-    requests.add(request);
-    rasterRequests.add(request.page);
-    return Raster(
-      width: request.outWidth,
-      height: request.outHeight,
-      rgba: Uint8List(request.outWidth * request.outHeight * 4),
-      diagnostics: RasterDiagnostics(
-        missingWidgets: incompleteOnCall == rasterCalls ? 1 : 0,
-        opsSkipped: 0,
-        truncated: false,
-        coverage: const RasterCoverage(
-          operations: true,
-          imageDecode: true,
-          truncation: true,
-          completeAccounting: true,
-        ),
+      repairCount: 0,
+      metadata: DocumentMetadata.unavailable,
+      security: SecurityInfo(
+        encryption: DocumentEncryption.none,
+        lockState: DocumentLockState.unlocked,
+        printPermission: permission,
+        session: sdk.DocumentSession.none,
       ),
     );
+  }
+
+  @override
+  Future<ViewerPreferences> viewerPreferences() async => const ViewerPreferences(
+    hideToolbar: false,
+    hideMenubar: false,
+    hideWindowUi: false,
+    fitWindow: false,
+    displayDocTitle: false,
+    direction: 0,
+    printScalingNone: false,
+  );
+
+  @override
+  Future<PageLabels> pageLabels() async => const PageLabels([]);
+
+  @override
+  Future<PageGeometry> pageInfo(int page) async {
+    pageInfoRequests.add(page);
+    return PageGeometry(
+      index: page,
+      mediaBox: PdfRect(0, 0, pageWidth, pageHeight),
+      cropBox: PdfRect(0, 0, pageWidth, pageHeight),
+      hasCropBox: false,
+      rotation: 0,
+      width: pageWidth,
+      height: pageHeight,
+      userUnit: 1,
+    );
+  }
+
+  @override
+  Future<PageContentFlags> pageContentFlags(int page) async =>
+      const PageContentFlags(
+        hasText: true,
+        hasVisibleText: true,
+        hasSearchableText: true,
+        hasTransparency: false,
+        unknownReason: 0,
+      );
+
+  @override
+  Future<DocumentRaster> rasterize(int page, RasterRequest request) async {
+    rasterCalls++;
+    requests.add(request);
+    rasterRequests.add(page);
+    final operation = _operationsById[request.operationId];
+    final gate = rasterGate;
+    if (gate != null) await gate.future;
+    if (operation != null && operation.cancelCalls > 0) {
+      throw EngineException(EngineErrorCode.canceled, 'cancelled');
+    }
+    if (failRasterOnCall == rasterCalls) {
+      throw EngineException(EngineErrorCode.format, 'broken raster');
+    }
+    final width = (pageWidth * request.scale).ceil();
+    final height = (pageHeight * request.scale).ceil();
+    return DocumentRaster(
+      width: width,
+      height: height,
+      pixels: Uint8List(width * height * 4),
+      purpose: request.purpose,
+      truncated: truncatedOnCall == rasterCalls,
+      opsApplied: 1,
+      opsSkipped: skippedOnCall == rasterCalls ? 1 : 0,
+      coverage: missingCoverageOnCall == rasterCalls ? 0 : 1 | 2 | 4 | 8,
+      annotationsMissingAppearance: 0,
+      widgetsMissingAppearance: incompleteOnCall == rasterCalls ? 1 : 0,
+      needsAppearances: needsAppearancesOnCall == rasterCalls,
+    );
+  }
+
+  @override
+  RenderOperation? beginRender() {
+    final operation = _RecordingOperation(++_nextOperationId);
+    operations.add(operation);
+    _operationsById[operation.id] = operation;
+    return operation;
   }
 
   @override
   Future<List<OutlineEntry>> outline() async => const [];
 
   @override
-  Future<PageText> pageText(int page) async =>
-      PageText(page: page, runs: const []);
+  Future<List<SearchHit>> searchPage(
+    int page,
+    String query, {
+    int maxHits = 300,
+  }) async => const [];
 
   @override
   Future<void> close() async {
@@ -251,7 +340,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('document denial overrides a ready printer', (tester) async {
-    final source = _FakeSource(permission: DocumentPrintPermission.denied);
+    final source = _FakeSource(permission: PrintPermission.denied);
     final service = _service();
     final session = await tester.runAsync(() => _session(source));
     await _openDialog(tester, service: service, session: session!);
@@ -263,9 +352,17 @@ void main() {
       isNull,
     );
     expect(service.startJobCalls, 0);
-    expect(source.requests.single.purpose, RasterPurpose.legacy);
+    // A denied document may still preview, but only through VIEW; a PRINT
+    // request would be refused by the engine and is never attempted here.
+    expect(source.requests.single.purpose, RasterPurpose.view);
+    expect(
+      source.requests.any((request) => request.purpose == RasterPurpose.print),
+      isFalse,
+    );
+    expect(source.operations.single.releaseCalls, 1);
     await tester.tap(find.byKey(const Key('print-close-icon')));
     await _settle(tester);
+    expect(source.operations.every((op) => op.releaseCalls == 1), isTrue);
   });
 
   testWidgets('restricted output caps the bitmap, not the paper geometry', (
@@ -273,7 +370,7 @@ void main() {
   ) async {
     final source = _FakeSource(
       pageCount: 1,
-      permission: DocumentPrintPermission.reducedQuality,
+      permission: PrintPermission.reducedQuality,
     );
     final service = _service(dpi: 600);
     final session = await tester.runAsync(() => _session(source));
@@ -285,12 +382,29 @@ void main() {
     expect(job.committed, isTrue);
     final target = job.plan.placements.single;
     expect(target.widthPx, greaterThan(4000));
+    expect(target.rasterWidth, lessThanOrEqualTo(595 * 150 / 72));
+    expect(target.rasterHeight, lessThanOrEqualTo(842 * 150 / 72));
+    expect(source.requests.length, greaterThanOrEqualTo(2));
     for (final request in source.requests) {
       expect(request.purpose, RasterPurpose.print);
-      expect(request.outWidth, lessThanOrEqualTo(595 * 150 / 72));
-      expect(request.outHeight, lessThanOrEqualTo(842 * 150 / 72));
+      expect(
+        request.scale * PrintPolicy.pointsPerInch,
+        lessThanOrEqualTo(150 + 1e-9),
+      );
+      expect(
+        request.scale,
+        lessThanOrEqualTo(PrintPolicy.reducedQualityMaxScale),
+      );
+      expect(request.maxPixels, greaterThan(0));
     }
-    expect(job.pages.single.widthPx, lessThanOrEqualTo(target.widthPx / 4 + 1));
+    final pageData = job.pages.single;
+    expect(pageData.widthPx, lessThanOrEqualTo(595 * 150 / 72));
+    expect(pageData.heightPx, lessThanOrEqualTo(842 * 150 / 72));
+    expect(pageData.widthPx / 595 * 72, lessThanOrEqualTo(150 + 1e-9));
+    expect(pageData.heightPx / 842 * 72, lessThanOrEqualTo(150 + 1e-9));
+    expect(pageData.widthPx, lessThanOrEqualTo(target.widthPx / 4 + 1));
+    expect(pageData.rgba.length, pageData.widthPx * pageData.heightPx * 4);
+    expect(source.operations.every((op) => op.releaseCalls == 1), isTrue);
     await tester.tap(find.byKey(const Key('print-close')));
     await _settle(tester);
   });
@@ -335,7 +449,7 @@ void main() {
   ) async {
     final source = _FakeSource(
       pageCount: 2,
-      permission: DocumentPrintPermission.unknown,
+      permission: PrintPermission.unknown,
     );
     final session =
         await tester.runAsync(() => _session(source)) as DocumentSession;
@@ -348,8 +462,17 @@ void main() {
     expect(button.onPressed, isNull);
     expect(service.jobs, isEmpty);
     expect(find.text('打印 2 页'), findsOneWidget);
+    expect(
+      source.requests.every((request) => request.purpose == RasterPurpose.view),
+      isTrue,
+    );
+    expect(
+      source.requests.any((request) => request.purpose == RasterPurpose.print),
+      isFalse,
+    );
     await tester.tap(find.byKey(const Key('print-close-icon')));
     await _settle(tester);
+    expect(source.operations.every((op) => op.releaseCalls == 1), isTrue);
   });
 
   testWidgets(
@@ -643,4 +766,119 @@ void main() {
     await tester.tap(find.byKey(const Key('print-close')));
     await _settle(tester);
   });
+
+  testWidgets(
+    'reduced-quality preview and output stay at or below 150 dpi for a small page',
+    (tester) async {
+      final source = _FakeSource(
+        pageCount: 1,
+        permission: PrintPermission.reducedQuality,
+        pageWidth: 200,
+        pageHeight: 100,
+      );
+      final service = _service(dpi: 600);
+      final session = await tester.runAsync(() => _session(source));
+      await _openDialog(tester, service: service, session: session!);
+      expect(source.requests, isNotEmpty);
+      for (final request in source.requests) {
+        expect(request.purpose, RasterPurpose.print);
+        expect(
+          request.scale * PrintPolicy.pointsPerInch,
+          lessThanOrEqualTo(150 + 1e-9),
+          reason: 'preview PRINT must stay under the 150 dpi ceiling',
+        );
+      }
+      await tester.tap(find.byKey(const Key('print-button')));
+      await _settle(tester, turns: 20);
+      final job = service.jobs.single;
+      expect(job.committed, isTrue);
+      expect(source.requests.length, greaterThanOrEqualTo(2));
+      for (final request in source.requests) {
+        expect(request.purpose, RasterPurpose.print);
+        expect(
+          request.scale * PrintPolicy.pointsPerInch,
+          lessThanOrEqualTo(150 + 1e-9),
+        );
+      }
+      final pageData = job.pages.single;
+      expect(pageData.widthPx, lessThanOrEqualTo(200 * 150 / 72));
+      expect(pageData.heightPx, lessThanOrEqualTo(100 * 150 / 72));
+      expect(pageData.widthPx / 200 * 72, lessThanOrEqualTo(150 + 1e-9));
+      expect(pageData.heightPx / 100 * 72, lessThanOrEqualTo(150 + 1e-9));
+      await tester.tap(find.byKey(const Key('print-close')));
+      await _settle(tester);
+    },
+  );
+
+  testWidgets('preview must be complete before real output is enabled', (
+    tester,
+  ) async {
+    for (final broken in [1, 2, 3, 4]) {
+      final source = _FakeSource(pageCount: 1);
+      switch (broken) {
+        case 1:
+          source.truncatedOnCall = 1;
+        case 2:
+          source.skippedOnCall = 1;
+        case 3:
+          source.missingCoverageOnCall = 1;
+        case 4:
+          source.needsAppearancesOnCall = 1;
+      }
+      final service = _service();
+      final session = await tester.runAsync(() => _session(source));
+      await _openDialog(tester, service: service, session: session!);
+      expect(
+        find.textContaining('本页可能缺少内容'),
+        findsOneWidget,
+        reason: 'diagnostic case $broken',
+      );
+      final button = tester.widget<FilledButton>(
+        find.byKey(const Key('print-button')),
+      );
+      expect(button.onPressed, isNull, reason: 'diagnostic case $broken');
+      expect(service.startJobCalls, 0);
+      await tester.tap(find.byKey(const Key('print-close-icon')));
+      await _settle(tester);
+      await tester.pumpWidget(const SizedBox());
+      await _settle(tester, turns: 3);
+    }
+  });
+
+  testWidgets('a failed preview releases its render operation', (tester) async {
+    final source = _FakeSource(pageCount: 1)..failRasterOnCall = 1;
+    final service = _service();
+    final session = await tester.runAsync(() => _session(source));
+    await _openDialog(tester, service: service, session: session!);
+    expect(find.textContaining('无法生成第 1 页预览'), findsOneWidget);
+    expect(source.operations, hasLength(1));
+    expect(source.operations.single.releaseCalls, 1);
+    final button = tester.widget<FilledButton>(
+      find.byKey(const Key('print-button')),
+    );
+    expect(button.onPressed, isNull);
+    await tester.tap(find.byKey(const Key('print-close-icon')));
+    await _settle(tester);
+  });
+
+  testWidgets(
+    'closing during an in-flight preview cancels and releases the operation',
+    (tester) async {
+      final gate = Completer<void>();
+      final source = _FakeSource(pageCount: 1)..rasterGate = gate;
+      final service = _service();
+      final session = await tester.runAsync(() => _session(source));
+      await _openDialog(tester, service: service, session: session!);
+      expect(source.operations, hasLength(1));
+      expect(source.operations.single.releaseCalls, 0);
+      await tester.tap(find.byKey(const Key('print-close-icon')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(source.operations.single.cancelCalls, greaterThanOrEqualTo(1));
+      gate.complete();
+      await _settle(tester);
+      expect(source.operations.single.releaseCalls, 1);
+      expect(source.closeCalls, 1);
+    },
+  );
 }

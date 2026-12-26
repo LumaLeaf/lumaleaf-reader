@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@v5
       - run: python -m unittest discover -s tools -p test_preview.py
 
-      - name: Verify pinned native library
+      - name: Verify pinned native library, manifest and NOTICES.txt
         shell: pwsh
         run: ./tools/fetch_native.ps1
 
@@ -30,6 +30,8 @@ jobs:
       - name: Check Windows packaging
         shell: pwsh
         run: |
+          python windows/installer/verify_template.py
+          if ($LASTEXITCODE) { throw 'Installer template check failed.' }
           $version = (Get-Content build/windows/x64/runner/Release/data/reader-version.txt -Raw).Trim()
           ./tools/package_release.ps1 -Version "v$version"
       - uses: actions/upload-artifact@v6

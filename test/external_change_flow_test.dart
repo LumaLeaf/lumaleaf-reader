@@ -102,7 +102,7 @@ void main() {
     expect(find.textContaining('原文件已更新'), findsNothing);
     expect(find.byType(ReaderPage), findsWidgets);
     await closeApp(tester);
-  });
+  }, skip: !Platform.environment.containsKey('QUIREWISE_DLL'));
 
   testWidgets('a moved file keeps reading and reports a failed reload', (
     tester,
@@ -131,5 +131,5 @@ void main() {
     expect(find.text('重试重新加载'), findsNothing);
     expect(find.byType(ReaderPage), findsWidgets);
     await closeApp(tester);
-  });
+  }, skip: !Platform.environment.containsKey('QUIREWISE_DLL'));
 }

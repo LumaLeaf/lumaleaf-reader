@@ -6,9 +6,9 @@ import 'package:flutter/foundation.dart';
 import 'package:quirewise_pdf/quirewise_pdf.dart' hide DocumentSession;
 
 import 'document_session.dart';
+import 'document_contract.dart';
 import 'document_worker.dart';
 import 'file_version.dart';
-import 'mock_source.dart';
 import 'page_raster_cache.dart';
 
 typedef DocumentSourceFactory = Future<DocumentSource> Function();
@@ -27,10 +27,7 @@ class ReaderController extends ChangeNotifier {
        _fileVersions = fileVersions ?? const LocalFileVersionService();
 
   static Future<DocumentSource> _defaultSourceFactory() async {
-    if (QuirewiseBindings.tryLoad() != null) {
-      return DocumentWorker.start();
-    }
-    return MockDocumentSource();
+    return DocumentWorker.start();
   }
 
   static const missingMessage = '找不到该文件。它可能已被移动或删除。';
@@ -40,6 +37,9 @@ class ReaderController extends ChangeNotifier {
   static const lockedMessage = '文档已加密，需要密码。';
   static const corruptMessage = '无法打开此文档。文件可能已损坏或不是有效的 PDF。';
   static const genericMessage = '无法打开此文档。请检查文件后再试。';
+  static const engineMissingMessage = '缺少 PDF 引擎组件。请重新安装 LumaLeaf Reader 后再试。';
+  static const engineLoadFailedMessage = 'PDF 引擎加载失败。请检查安装文件是否完整后重试。';
+  static const engineIncompatibleMessage = 'PDF 引擎版本不兼容。请重新安装 LumaLeaf Reader。';
 
   final DocumentSourceFactory _sourceFactory;
   final FileVersionService _fileVersions;
@@ -61,7 +61,6 @@ class ReaderController extends ChangeNotifier {
 
   List<OutlineEntry> _outline = const [];
   ({int page, PdfRect rect})? _highlight;
-  final _texts = <int, PageText>{};
   int _scanPages = 0;
   int _scanTotal = 0;
   bool _searching = false;
@@ -82,7 +81,7 @@ class ReaderController extends ChangeNotifier {
   String? _reloadError;
 
   DocumentInfo? get info => _session?.info;
-  PageInfo? get firstPage => _session?.firstPage;
+  PageGeometry? get firstPage => _session?.firstPage;
   String? get error => _error;
   bool get busy => _busy;
   bool get hasDocument => _session != null;
@@ -100,7 +99,7 @@ class ReaderController extends ChangeNotifier {
   bool get reloadFailed => _reloadFailed;
   String? get reloadError => _reloadError;
 
-  PageInfo? cachedPageInfo(int page) => _session?.cachedPageInfo(page);
+  PageGeometry? cachedPageInfo(int page) => _session?.cachedPageInfo(page);
   ({int page, PdfRect rect})? get highlight => _highlight;
   int get scanPages => _scanPages;
   int get scanTotal => _scanTotal;
@@ -231,10 +230,14 @@ class ReaderController extends ChangeNotifier {
 
   static String _engineMessage(EngineException e) => switch (e.code) {
     EngineErrorCode.locked => lockedMessage,
+    EngineErrorCode.wrongPassword => lockedMessage,
     EngineErrorCode.format || EngineErrorCode.truncated => corruptMessage,
     EngineErrorCode.io => unreadableMessage,
     EngineErrorCode.unsupported => '此文档包含当前无法支持的内容。',
     EngineErrorCode.limit => '此文档超出当前可处理的范围。',
+    EngineErrorCode.missingLibrary => engineMissingMessage,
+    EngineErrorCode.loadFailure => engineLoadFailedMessage,
+    EngineErrorCode.incompatibleLibrary => engineIncompatibleMessage,
     _ => genericMessage,
   };
 
@@ -280,7 +283,6 @@ class ReaderController extends ChangeNotifier {
     _page = count <= 0 ? 0 : (page ?? 0).clamp(0, count - 1);
     _outline = const [];
     _highlight = null;
-    _texts.clear();
     _searchToken++;
     _searching = false;
     _scanPages = 0;
@@ -310,7 +312,6 @@ class ReaderController extends ChangeNotifier {
     _page = 0;
     _outline = const [];
     _highlight = null;
-    _texts.clear();
     _searchToken++;
     _searching = false;
     _scanPages = 0;
@@ -428,10 +429,16 @@ class ReaderController extends ChangeNotifier {
     _changed();
   }
 
-  Future<PageInfo> pageInfo(int page) async {
+  Future<PageGeometry> pageInfo(int page) async {
     final session = _session;
     if (session == null) throw StateError('no document');
     return session.pageInfo(page);
+  }
+
+  Future<PageContentFlags> pageContentFlags(int page) async {
+    final session = _session;
+    if (session == null) throw StateError('no document');
+    return session.pageContentFlags(page);
   }
 
   /// Cache handles are borrowed. Clone before holding one across frames.
@@ -462,14 +469,10 @@ class ReaderController extends ChangeNotifier {
     final info = await session.pageInfo(key.page);
     final scale = key.width / info.width;
     final raster = await session.rasterize(
-      RasterRequest(
-        page: key.page,
-        scale: scale,
-        outWidth: key.width,
-        outHeight: (info.height * scale).round().clamp(1, 8192),
-      ),
+      key.page,
+      RasterRequest(scale: scale),
     );
-    final buffer = await ui.ImmutableBuffer.fromUint8List(raster.rgba);
+    final buffer = await ui.ImmutableBuffer.fromUint8List(raster.pixels);
     final descriptor = ui.ImageDescriptor.raw(
       buffer,
       width: raster.width,
@@ -541,18 +544,6 @@ class ReaderController extends ChangeNotifier {
     }
   }
 
-  Future<PageText> pageText(int page) async {
-    final cached = _texts[page];
-    if (cached != null) return cached;
-    final session = _session;
-    if (session == null) throw StateError('no document');
-    final text = await session.pageText(page);
-    if (_session != session) return text;
-    if (_texts.length >= 128) _texts.remove(_texts.keys.first);
-    _texts[page] = text;
-    return text;
-  }
-
   void cancelSearch() {
     _searchToken++;
     _searching = false;
@@ -562,7 +553,7 @@ class ReaderController extends ChangeNotifier {
   /// Scans text page by page. Search work belongs to the captured session, so
   /// a reload or close cancels it without publishing into the new snapshot.
   Future<List<SearchHit>> search(String query, {int maxHits = 300}) async {
-    final q = query.trim().toLowerCase();
+    final q = query.trim();
     final session = _session;
     if (q.isEmpty || session == null) return const [];
 
@@ -583,28 +574,12 @@ class ReaderController extends ChangeNotifier {
           if (token != _searchToken) break;
           slice.reset();
         }
-        final text = await session.pageText(page);
+        final remaining = maxHits - hits.length;
+        if (remaining <= 0) break;
+        final pageHits = await session.searchPage(page, q, maxHits: remaining);
         if (token != _searchToken) break;
         _scanPages = page + 1;
-        for (final line in _linesOf(text)) {
-          final lower = line.value.toLowerCase();
-          for (
-            int at = lower.indexOf(q);
-            at >= 0;
-            at = lower.indexOf(q, at + q.length)
-          ) {
-            hits.add(
-              SearchHit(
-                page: page,
-                snippet: line.value,
-                rect: _rectForMatch(line, at, q.length),
-                runIndex: line.firstRun,
-              ),
-            );
-            if (hits.length >= maxHits) break;
-          }
-          if (hits.length >= maxHits) break;
-        }
+        hits.addAll(pageHits.take(remaining));
         if (hits.length >= maxHits) break;
       }
     } finally {
@@ -612,47 +587,6 @@ class ReaderController extends ChangeNotifier {
       _changed();
     }
     return hits;
-  }
-
-  static List<_TextLine> _linesOf(PageText text) {
-    final lines = <int, _TextLine>{};
-    for (var i = 0; i < text.runs.length; i++) {
-      final run = text.runs[i];
-      if (run.isImage || run.text.isEmpty) continue;
-      final line = lines[run.lineId];
-      if (line == null) {
-        lines[run.lineId] = _TextLine(run.lineId, run.text, run.rect, i)
-          ..runs.add(run);
-      } else {
-        line.text.write(run.text);
-        line.rect = _union(line.rect, run.rect);
-        line.runs.add(run);
-      }
-    }
-    return lines.values.toList();
-  }
-
-  /// Covers only the runs containing the matched characters.
-  static PdfRect _rectForMatch(_TextLine line, int at, int length) {
-    final end = at + length;
-    var offset = 0;
-    PdfRect? rect;
-    for (final run in line.runs) {
-      final runStart = offset;
-      final runEnd = offset + run.text.length;
-      offset = runEnd;
-      if (runEnd <= at || runStart >= end) continue;
-      rect = rect == null ? run.rect : _union(rect, run.rect);
-    }
-    return rect ?? line.rect;
-  }
-
-  static PdfRect _union(PdfRect a, PdfRect b) {
-    final x0 = a.x0 < b.x0 ? a.x0 : b.x0;
-    final y0 = a.y0 < b.y0 ? a.y0 : b.y0;
-    final x1 = a.x1 > b.x1 ? a.x1 : b.x1;
-    final y1 = a.y1 > b.y1 ? a.y1 : b.y1;
-    return PdfRect(x0, y0, x1, y1);
   }
 
   Future<void> closeDocument() async {
@@ -686,16 +620,3 @@ class _ReloadProblem implements Exception {
 
 /// Exposed for UI code that needs the current platform.
 bool get isWindows => Platform.isWindows;
-
-class _TextLine {
-  _TextLine(this.lineId, String text, this.rect, this.firstRun)
-    : text = StringBuffer(text);
-
-  final int lineId;
-  final StringBuffer text;
-  PdfRect rect;
-  final int firstRun;
-  final List<TextRun> runs = <TextRun>[];
-
-  String get value => text.toString();
-}

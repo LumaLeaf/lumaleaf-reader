@@ -6,7 +6,6 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:quirewise_pdf/quirewise_pdf.dart';
 import 'package:lumaleaf_design/lumaleaf_design.dart';
 import 'package:lumaleaf_shell/shell.dart';
 import 'package:window_manager/window_manager.dart';
@@ -18,6 +17,7 @@ import 'closed_tabs.dart';
 import 'commands/command.dart';
 import 'commands/reader_commands.dart';
 import 'commands/shortcut_dialog.dart';
+import 'document_contract.dart';
 import 'file_version.dart';
 import 'file_operations.dart';
 import 'open_queue.dart';
@@ -667,8 +667,11 @@ class _ReaderScreenState extends State<ReaderScreen>
         tab.offsets == null) {
       return;
     }
+    // SearchHit rectangles stay in PDF user space. Map them once through the
+    // page's own rotation, crop origin and user unit before scrolling.
+    final display = info.userRectToDisplay(hit.rect);
     final pos = tab.scroll.position;
-    final y = (info.height - hit.rect.y1) * tab.offsetsWidth / info.width;
+    final y = display.y0 * tab.offsetsWidth / info.width;
     if (y > pos.viewportDimension * 0.75) {
       tab.scroll.jumpTo(
         (tab.offsets![hit.page] + y - pos.viewportDimension * 0.35).clamp(
@@ -1556,7 +1559,7 @@ class _ReaderScreenState extends State<ReaderScreen>
     try {
       var scaleMode = PrintScaleMode.fit;
       try {
-        if ((await session.viewerPreferences())?.printScalingNone == true) {
+        if ((await session.viewerPreferences()).printScalingNone) {
           scaleMode = PrintScaleMode.actual;
         }
       } on EngineException {
